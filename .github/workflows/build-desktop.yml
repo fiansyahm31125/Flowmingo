@@ -1,0 +1,163 @@
+name: Build Flowmingo for Windows, macOS, and Linux
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flowmingo-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: version
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Use a numeric major.minor.patch version in tauri.conf.json."
+            exit 1
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: ${{ matrix.artifact }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            artifact: flowmingo-macos-arm64
+            bundles: app,dmg
+            packages: src-tauri/target/release/bundle/dmg/*.dmg
+          - runner: macos-15-intel
+            artifact: flowmingo-macos-x64
+            bundles: app,dmg
+            packages: src-tauri/target/release/bundle/dmg/*.dmg
+          - runner: ubuntu-22.04
+            artifact: flowmingo-linux-x64
+            bundles: deb
+            packages: src-tauri/target/release/bundle/deb/*.deb
+          - runner: windows-2025
+            artifact: flowmingo-windows-x64
+            bundles: nsis
+            packages: src-tauri/target/release/bundle/nsis/*-setup.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+      - run: npm test
+      - name: Build installer
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: |
+          npm run tauri build -- --bundles ${{ matrix.bundles }} -- --locked
+      - name: Stage installer
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+          PACKAGE_PATTERN: ${{ matrix.packages }}
+          ARTIFACT: ${{ matrix.artifact }}
+        run: |
+          shopt -s nullglob
+          packages=( $PACKAGE_PATTERN )
+          if (( ${#packages[@]} != 1 )); then
+            echo "::error::Expected exactly one installer for $ARTIFACT."
+            exit 1
+          fi
+          extension=${packages[0]##*.}
+          mkdir -p staged
+          cp "${packages[0]}" "staged/$ARTIFACT-$VERSION.$extension"
+      - name: Verify and launch the app from the DMG
+        if: runner.os == 'macOS'
+        run: |
+          mount_dir=$(mktemp -d)
+          log_file=$(mktemp)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" staged/*.dmg
+          trap 'if [[ -n "${app_pid:-}" ]]; then kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; fi; hdiutil detach "$mount_dir"' EXIT
+          app="$mount_dir/Flowmingo.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          "$app/Contents/MacOS/$executable" > "$log_file" 2>&1 &
+          app_pid=$!
+          sleep 8
+          if ! kill -0 "$app_pid" 2>/dev/null; then
+            cat "$log_file"
+            echo "::error::Flowmingo exited during its launch check."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: staged/*
+          if-no-files-found: error
+
+  release:
+    needs: [version, build]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flowmingo-*
+          merge-multiple: true
+          path: version/${{ needs.version.outputs.number }}
+      - name: Archive version folder
+        run: zip -q -r "flowmingo-$VERSION.zip" "version/$VERSION"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" \
+              "version/$VERSION/flowmingo-macos-arm64-$VERSION.dmg" \
+              "version/$VERSION/flowmingo-macos-x64-$VERSION.dmg" \
+              "version/$VERSION/flowmingo-linux-x64-$VERSION.deb" \
+              "version/$VERSION/flowmingo-windows-x64-$VERSION.exe" \
+              "flowmingo-$VERSION.zip" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "v$VERSION" \
+              "version/$VERSION/flowmingo-macos-arm64-$VERSION.dmg" \
+              "version/$VERSION/flowmingo-macos-x64-$VERSION.dmg" \
+              "version/$VERSION/flowmingo-linux-x64-$VERSION.deb" \
+              "version/$VERSION/flowmingo-windows-x64-$VERSION.exe" \
+              "flowmingo-$VERSION.zip" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Flowmingo v$VERSION" \
+              --generate-notes
+          fi

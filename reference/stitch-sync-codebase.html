@@ -1,0 +1,431 @@
+<!DOCTYPE html><html lang="id" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sync Codebase — AlurAI</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'navy-slate': '#0A1128',
+        'elevated-card': '#131B2E',
+        'burnt-orange': '#F97316',
+        'on-burnt-orange': '#0A1128',
+        'burnt-orange-tint': '#341100',
+        'burnt-orange-glow': '#FF8D4B',
+        'surface': '#0A1128',
+        'on-surface': '#EFF0FF',
+        'surface-container-low': '#10172A',
+        'surface-container': '#131B2E',
+        'surface-container-high': '#1E273E',
+        'surface-container-highest': '#283044',
+        'on-surface-variant': '#A4AAC8',
+        'outline': '#292F48',
+        'outline-variant': '#3F465F',
+        'primary': '#F97316',
+        'on-primary': '#0A1128',
+        'primary-container': '#552100',
+        'on-primary-container': '#FFDBCA',
+        'success': '#22C55E',
+        'on-success': '#002109',
+        'success-container': '#003915',
+        'on-success-container': '#6BFF8F',
+        'error': '#FF5449',
+        'on-error': '#410002',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '40px',
+      },
+      fontFamily: {
+        'display': ['"Alata"', 'sans-serif'],
+        'headline': ['"Alata"', 'sans-serif'],
+        'title': ['"Instrument Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'code': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-md': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '400' }],
+        'display-md-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '400' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'code-md': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Alata&amp;family=Instrument+Sans:wght@400;500;600;700&amp;family=Source+Code+Pro:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] flex flex-col justify-between bg-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Application Bar -->
+    <header class="w-full border-b border-outline bg-surface-container-low/80">
+      <div class="max-w-5xl mx-auto px-gutter-xl py-gutter-lg flex items-center justify-between gap-gutter-lg">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-8 h-8 rounded bg-primary flex items-center justify-center text-on-primary shadow-[0_0_16px_-2px_rgba(249,115,22,0.5)]">
+            <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">bolt</span>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <span class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">AlurAI</span>
+            <span class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Sync Codebase</span>
+          </div>
+        </div>
+
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Tutup wizard" class="inline-flex items-center justify-center w-9 h-9 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Centered Onboarding Wizard -->
+    <main class="flex-1 flex flex-col items-center justify-center px-gutter-xl py-section">
+      <div class="w-full max-w-2xl flex flex-col gap-gutter-xl">
+
+        <!-- 3-Step Onboarding Wizard Stepper -->
+        <nav aria-label="Langkah sinkronisasi codebase" class="w-full">
+          <ol class="flex items-center justify-between gap-gutter-md">
+            <!-- Step 1: Active -->
+            <li id="step-1" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-burnt-orange-tint/50 border border-primary/60 shrink-0">
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center w-6 h-6 shrink-0 rounded-full bg-primary text-on-primary font-label text-label-md">
+                <span data-design-text-token="label-md">1</span>
+              </span>
+              <span class="font-label text-label-md text-primary" data-design-text-token="label-md">1. Pilih Agent</span>
+            </li>
+
+            <!-- Step 2: Upcoming -->
+            <li id="step-2" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-surface-container border border-outline shrink-0">
+              <span class="inline-flex items-center justify-center w-6 h-6 shrink-0 rounded-full bg-surface-container-high text-on-surface-variant font-label text-label-md">
+                <span data-design-text-token="label-md">2</span>
+              </span>
+              <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">2. Mode Privasi &amp; Prompt</span>
+            </li>
+
+            <!-- Step 3: Upcoming -->
+            <li id="step-3" class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-surface-container border border-outline shrink-0">
+              <span class="inline-flex items-center justify-center w-6 h-6 shrink-0 rounded-full bg-surface-container-high text-on-surface-variant font-label text-label-md">
+                <span data-design-text-token="label-md">3</span>
+              </span>
+              <span class="font-label text-label-md text-on-surface-variant" data-design-text-token="label-md">3. Tersambung</span>
+            </li>
+          </ol>
+        </nav>
+
+        <!-- Centered Elevated Dark Card (#131B2E) -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full rounded-lg bg-surface-container border border-outline p-section shadow-[0_24px_48px_-12px_rgba(0,0,0,0.65)] flex flex-col gap-gutter-xl">
+          <!-- Card Header -->
+          <header class="flex flex-col gap-gutter-xs text-center">
+            <h1 class="font-headline text-headline-lg text-on-surface text-balance" data-design-text-token="headline-lg">
+              Sinkronkan Proyek yang Sudah Jalan
+            </h1>
+            <p class="font-body text-body-md text-on-surface-variant text-pretty max-w-xl mx-auto" data-design-text-token="body-md">
+              Pilih coding agent yang Anda gunakan untuk membaca struktur repo secara aman
+            </p>
+          </header>
+
+          <!-- 3x3 Selectable Icon Grid of Coding Agents -->
+          <section aria-label="Pilih coding agent">
+            <div id="agent-grid" class="grid grid-cols-3 gap-gutter-md items-stretch">
+
+              <!-- 1. Antigravity (Selected by default with orange border glow) -->
+              <button type="button" data-agent="antigravity" data-agent-label="Antigravity" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" aria-pressed="true" class="agent-tile relative rounded-md bg-burnt-orange-tint/40 border border-primary p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm shadow-[0_0_20px_-4px_rgba(249,115,22,0.45)] transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-primary/20 text-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">rocket_launch</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Antigravity</span>
+              </button>
+
+              <!-- 2. Claude Code -->
+              <button type="button" data-agent="claude-code" data-agent-label="Claude Code" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">terminal</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Claude Code</span>
+              </button>
+
+              <!-- 3. Cursor -->
+              <button type="button" data-agent="cursor" data-agent-label="Cursor" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_selector_tool</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Cursor</span>
+              </button>
+
+              <!-- 4. Codex -->
+              <button type="button" data-agent="codex" data-agent-label="Codex" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">code_blocks</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Codex</span>
+              </button>
+
+              <!-- 5. Gemini CLI -->
+              <button type="button" data-agent="gemini-cli" data-agent-label="Gemini CLI" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">auto_awesome</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Gemini CLI</span>
+              </button>
+
+              <!-- 6. Windsurf -->
+              <button type="button" data-agent="windsurf" data-agent-label="Windsurf" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">air</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Windsurf</span>
+              </button>
+
+              <!-- 7. GitHub Copilot -->
+              <button type="button" data-agent="github-copilot" data-agent-label="GitHub Copilot" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">hub</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">GitHub Copilot</span>
+              </button>
+
+              <!-- 8. OpenCode -->
+              <button type="button" data-agent="opencode" data-agent-label="OpenCode" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">integration_instructions</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">OpenCode</span>
+              </button>
+
+              <!-- 9. Lainnya -->
+              <button type="button" data-agent="lainnya" data-agent-label="Lainnya" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" aria-pressed="false" class="agent-tile relative rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col items-center justify-center gap-gutter-sm hover:border-outline-variant hover:bg-surface-container-high transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="agent-check hidden absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-primary text-on-primary inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check</span>
+                </span>
+                <span class="agent-icon-box w-10 h-10 rounded bg-surface-container-high text-on-surface-variant inline-flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">more_horiz</span>
+                </span>
+                <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Lainnya</span>
+              </button>
+
+            </div>
+          </section>
+
+          <!-- Compact 2-Option Security Toggle -->
+          <section aria-label="Mode privasi sinkronisasi" class="flex flex-col gap-gutter-sm">
+            <div class="grid grid-cols-2 gap-gutter-md items-stretch">
+              <!-- Option 1: Basic Sync (Selected with green shield badge) -->
+              <button type="button" data-mode="basic" aria-pressed="true" class="privacy-toggle rounded-md bg-surface-container-high border border-primary/70 p-gutter-md flex items-start justify-between gap-gutter-sm text-left transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center gap-gutter-sm flex-wrap">
+                    <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Basic Sync</span>
+                    <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container border border-success/30 font-label text-label-sm">
+                      <span class="material-symbols-outlined text-[14px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">verified_user</span>
+                      <span data-design-text-token="label-sm">Aman</span>
+                    </span>
+                  </div>
+                  <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">
+                    Hanya peta file &amp; metadata, .env diabaikan
+                  </p>
+                </div>
+              </button>
+
+              <!-- Option 2: Full Code Context -->
+              <button type="button" data-mode="full" aria-pressed="false" class="privacy-toggle rounded-md bg-surface-container-low border border-outline p-gutter-md flex items-start justify-between gap-gutter-sm text-left hover:border-outline-variant transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <div class="flex flex-col gap-gutter-xs">
+                  <div class="flex items-center gap-gutter-sm">
+                    <span class="font-title text-title-sm text-on-surface" data-design-text-token="title-sm">Full Code Context</span>
+                    <span class="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">lock</span>
+                  </div>
+                  <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">
+                    Cuplikan kode terenkripsi
+                  </p>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <!-- Monospace Command / Prompt Preview Box -->
+          <section aria-label="Pratinjau perintah sinkronisasi" class="rounded-md bg-surface-container-low border border-outline p-gutter-lg flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0 flex-1">
+              <span class="material-symbols-outlined text-[18px] text-primary shrink-0" aria-hidden="true">terminal</span>
+              <code id="command-preview" class="font-code text-code-md text-on-surface break-words" data-design-text-token="code-md">npx @alurai/cli sync --agent antigravity --mode basic</code>
+            </div>
+
+            <button id="copy-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="shrink-0 inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md hover:border-primary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+              <span id="copy-icon" class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+              <span id="copy-label" data-design-text-token="label-md">Salin Perintah</span>
+            </button>
+          </section>
+
+          <!-- Card Footer with Solid Orange CTA -->
+          <footer class="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-outline">
+            <p class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">
+              Koneksi terenkripsi lokal — file sensitif tidak pernah dikirim.
+            </p>
+            <button id="continue-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded bg-primary text-on-primary font-label text-label-lg hover:bg-burnt-orange-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container transition-colors duration-state-change ease-state-change shadow-[0_0_20px_-4px_rgba(249,115,22,0.5)]">
+              <span data-design-text-token="label-lg">Lanjutkan</span>
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+            </button>
+          </footer>
+        </article>
+
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    (function () {
+      var selectedAgent = 'antigravity';
+      var selectedMode = 'basic';
+
+      var agentTiles = document.querySelectorAll('.agent-tile');
+      var privacyToggles = document.querySelectorAll('.privacy-toggle');
+      var commandPreview = document.getElementById('command-preview');
+      var copyBtn = document.getElementById('copy-btn');
+      var copyIcon = document.getElementById('copy-icon');
+      var copyLabel = document.getElementById('copy-label');
+
+      function updateCommand() {
+        var ignoreFlag = selectedMode === 'basic' ? ' --ignore-env' : ' --encrypted-context';
+        commandPreview.textContent = 'npx @alurai/cli sync --agent ' + selectedAgent + ' --mode ' + selectedMode + ignoreFlag;
+      }
+
+      agentTiles.forEach(function (tile) {
+        tile.addEventListener('click', function () {
+          selectedAgent = tile.getAttribute('data-agent');
+          agentTiles.forEach(function (t) {
+            var isSelected = t === tile;
+            t.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+            var check = t.querySelector('.agent-check');
+            var iconBox = t.querySelector('.agent-icon-box');
+            if (isSelected) {
+              t.classList.remove('bg-surface-container-low', 'border-outline', 'hover:border-outline-variant', 'hover:bg-surface-container-high');
+              t.classList.add('bg-burnt-orange-tint/40', 'border-primary', 'shadow-[0_0_20px_-4px_rgba(249,115,22,0.45)]');
+              if (check) check.classList.remove('hidden');
+              if (iconBox) {
+                iconBox.classList.remove('bg-surface-container-high', 'text-on-surface-variant');
+                iconBox.classList.add('bg-primary/20', 'text-primary');
+              }
+            } else {
+              t.classList.add('bg-surface-container-low', 'border-outline', 'hover:border-outline-variant', 'hover:bg-surface-container-high');
+              t.classList.remove('bg-burnt-orange-tint/40', 'border-primary', 'shadow-[0_0_20px_-4px_rgba(249,115,22,0.45)]');
+              if (check) check.classList.add('hidden');
+              if (iconBox) {
+                iconBox.classList.add('bg-surface-container-high', 'text-on-surface-variant');
+                iconBox.classList.remove('bg-primary/20', 'text-primary');
+              }
+            }
+          });
+          updateCommand();
+        });
+      });
+
+      privacyToggles.forEach(function (toggle) {
+        toggle.addEventListener('click', function () {
+          selectedMode = toggle.getAttribute('data-mode');
+          privacyToggles.forEach(function (btn) {
+            var isSelected = btn === toggle;
+            btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+            if (isSelected) {
+              btn.classList.remove('bg-surface-container-low', 'border-outline', 'hover:border-outline-variant');
+              btn.classList.add('bg-surface-container-high', 'border-primary/70');
+            } else {
+              btn.classList.add('bg-surface-container-low', 'border-outline', 'hover:border-outline-variant');
+              btn.classList.remove('bg-surface-container-high', 'border-primary/70');
+            }
+          });
+          updateCommand();
+        });
+      });
+
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+          var text = commandPreview.textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(function () {});
+          }
+          copyIcon.textContent = 'check';
+          copyLabel.textContent = 'Tersalin!';
+          setTimeout(function () {
+            copyIcon.textContent = 'content_copy';
+            copyLabel.textContent = 'Salin Perintah';
+          }, 1800);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
