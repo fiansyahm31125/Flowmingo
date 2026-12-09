@@ -50,6 +50,21 @@ export async function savePersistedState(state: FlowmingoPersistedState): Promis
   }
 }
 
+export async function backupBeforeUpdate(state: FlowmingoPersistedState): Promise<void> {
+  if (isDesktopRuntime()) {
+    try {
+      await invoke('backup_before_update', { state });
+    } catch {
+      // Best-effort pre-update backup
+    }
+  }
+  try {
+    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function pickProjectFolder(): Promise<string | null> {
   if (!isDesktopRuntime()) {
     return SAMPLE_DEMO_PROJECT.rootPath;

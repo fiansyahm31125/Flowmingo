@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StepAgentSelect } from './components/StepAgentSelect';
 import { StepPrivacyPrompt } from './components/StepPrivacyPrompt';
 import { TopBar } from './components/TopBar';
+import { UpdateDialog, useAppUpdate } from './components/UpdateNotice';
 import { WizardStepper } from './components/WizardStepper';
 import { WorkspaceView } from './components/WorkspaceView';
 import { SAMPLE_DEMO_PROJECT } from './data/agents';
@@ -13,13 +14,19 @@ import type {
   ProjectScanResult,
   WizardStep,
 } from './types/flowmingo';
-import { loadPersistedState, savePersistedState } from './utils/desktop';
+import {
+  backupBeforeUpdate,
+  loadPersistedState,
+  savePersistedState,
+} from './utils/desktop';
 import { createInitialState } from './utils/flowmingo';
 
 export default function App() {
   const [state, setState] = useState<FlowmingoPersistedState>(createInitialState);
   const [hydrated, setHydrated] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
     let active = true;
@@ -39,6 +46,21 @@ export default function App() {
     if (!hydrated) return;
     void savePersistedState(state);
   }, [state, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const onBeforeUnload = () => {
+      void savePersistedState(stateRef.current);
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hydrated]);
+
+  const handleBeforeUpdateInstall = useCallback(async () => {
+    await backupBeforeUpdate(stateRef.current);
+  }, []);
+
+  const updater = useAppUpdate(handleBeforeUpdateInstall);
 
   const announce = useCallback((message: string) => {
     setAnnouncement(message);
@@ -119,6 +141,7 @@ export default function App() {
         wizardStep={state.wizardStep}
         projectName={state.projectScan?.projectName ?? null}
         hasSyncedProject={state.projectScan !== null}
+        updater={updater}
         onResetWizard={handleResetWizard}
         onJumpToStep={handleSelectStep}
       />
@@ -206,6 +229,8 @@ export default function App() {
           )}
         </div>
       </main>
+
+      <UpdateDialog updater={updater} />
 
       <div aria-live="polite" aria-atomic="true" className="sr-only-live">
         {announcement}

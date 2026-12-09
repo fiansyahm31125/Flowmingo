@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
@@ -52,6 +52,7 @@ const MIN_HEIGHT: f64 = 620.0;
 const MAX_SCAN_DEPTH: usize = 6;
 const MAX_SCAN_FILES: usize = 400;
 const MAX_FILE_READ_BYTES: u64 = 64 * 1024;
+const RELEASE_REPO: &str = "fiansyahm31125/flowmingo-releases";
 
 fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -67,13 +68,26 @@ fn state_backup_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
+fn state_pre_update_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("flowmingo_state.pre-update.json"))
+        .map_err(|error| error.to_string())
+}
+
 fn read_json_value(path: &Path) -> Option<Value> {
     let bytes = fs::read(path).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-fn load_state_with_fallback(primary: &Path, backup: &Path) -> Option<Value> {
-    read_json_value(primary).or_else(|| read_json_value(backup))
+fn load_state_with_fallback(
+    primary: &Path,
+    backup: &Path,
+    pre_update: &Path,
+) -> Option<Value> {
+    read_json_value(primary)
+        .or_else(|| read_json_value(backup))
+        .or_else(|| read_json_value(pre_update))
 }
 
 fn save_state_with_backup(primary: &Path, backup: &Path, state: &Value) -> Result<(), String> {
@@ -471,7 +485,8 @@ fn reset_window_size(app: AppHandle) -> Result<(), String> {
 fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
     let primary = state_path(&app)?;
     let backup = state_backup_path(&app)?;
-    Ok(load_state_with_fallback(&primary, &backup))
+    let pre_update = state_pre_update_path(&app)?;
+    Ok(load_state_with_fallback(&primary, &backup, &pre_update))
 }
 
 #[tauri::command]
@@ -479,6 +494,61 @@ fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
     let primary = state_path(&app)?;
     let backup = state_backup_path(&app)?;
     save_state_with_backup(&primary, &backup, &state)
+}
+
+#[tauri::command]
+fn backup_before_update(app: AppHandle, state: Value) -> Result<(), String> {
+    let primary = state_path(&app)?;
+    let backup = state_backup_path(&app)?;
+    let pre_update = state_pre_update_path(&app)?;
+    write_json_atomic(&pre_update, &state)?;
+    save_state_with_backup(&primary, &backup, &state)
+}
+
+#[tauri::command]
+async fn fetch_release_notes() -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Flowmingo-Desktop-Updater")
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|error| format!("Gagal membuat HTTP client: {error}"))?;
+
+    let releases_url = format!("https://api.github.com/repos/{RELEASE_REPO}/releases");
+    let response = client
+        .get(&releases_url)
+        .query(&[("per_page", "8")])
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|_| "Tidak dapat memuat catatan rilis dari GitHub (mode offline).".to_owned())?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "GitHub API mengembalikan status {}.",
+            response.status()
+        ));
+    }
+
+    let releases: Vec<Value> = response
+        .json()
+        .await
+        .map_err(|_| "Gagal membaca data catatan rilis.".to_owned())?;
+
+    let items: Vec<Value> = releases
+        .into_iter()
+        .filter(|rel| rel["draft"] != true)
+        .map(|rel| {
+            json!({
+                "tag": rel["tag_name"].as_str().unwrap_or_default(),
+                "name": rel["name"].as_str().unwrap_or_default(),
+                "body": rel["body"].as_str().unwrap_or_default(),
+                "publishedAt": rel["published_at"].as_str().unwrap_or_default(),
+                "url": rel["html_url"].as_str().unwrap_or_default(),
+            })
+        })
+        .collect();
+
+    Ok(Value::Array(items))
 }
 
 #[tauri::command]
@@ -494,6 +564,8 @@ fn read_project_file(root_path: String, relative_path: String) -> Result<String,
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             if let Some(main_win) = app.get_webview_window("main") {
                 let bounds_file = app.path().app_data_dir()?.join("window-bounds-v1.json");
@@ -563,6 +635,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load_state,
             save_state,
+            backup_before_update,
+            fetch_release_notes,
             reset_window_size,
             scan_project_directory,
             read_project_file
@@ -592,6 +666,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let primary = dir.path().join("flowmingo_state.json");
         let backup = dir.path().join("flowmingo_state.backup.json");
+        let pre_update = dir.path().join("flowmingo_state.pre-update.json");
 
         let saved = json!({ "selectedAgent": "antigravity", "privacyMode": "basic" });
         save_state_with_backup(&primary, &backup, &saved).expect("initial save");
@@ -599,9 +674,15 @@ mod tests {
         save_state_with_backup(&primary, &backup, &updated).expect("second save");
 
         fs::write(&primary, "{corrupt json").expect("corrupt primary");
-        let recovered = load_state_with_fallback(&primary, &backup)
+        let recovered = load_state_with_fallback(&primary, &backup, &pre_update)
             .expect("should recover from backup");
         assert_eq!(recovered["selectedAgent"], "antigravity");
+
+        write_json_atomic(&pre_update, &updated).expect("pre-update snapshot");
+        fs::write(&backup, "broken").expect("corrupt backup");
+        let recovered_pre = load_state_with_fallback(&primary, &backup, &pre_update)
+            .expect("should recover from pre-update snapshot");
+        assert_eq!(recovered_pre["selectedAgent"], "cursor");
     }
 
     #[test]

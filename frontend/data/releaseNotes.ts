@@ -1,0 +1,156 @@
+export interface ReleaseNoteItem {
+  category: 'new' | 'improved' | 'fixed';
+  text: string;
+}
+
+export interface ReleaseNoteEntry {
+  version: string;
+  title: string;
+  date?: string;
+  summary: string;
+  url?: string;
+  items: ReleaseNoteItem[];
+}
+
+export interface GitHubReleasePayload {
+  tag?: string;
+  name?: string;
+  body?: string;
+  publishedAt?: string;
+  url?: string;
+}
+
+export const RELEASE_NOTES: ReleaseNoteEntry[] = [
+  {
+    version: '0.1.0',
+    title: 'Rilis Perdana Flowmingo Desktop',
+    date: '2026-12-08',
+    summary:
+      'Aplikasi desktop Tauri v2 untuk menyinkronkan codebase lokal ke AI coding agent secara aman dengan alur 3 langkah dan Flow Composer.',
+    items: [
+      {
+        category: 'new',
+        text: 'Wizard Sync Codebase 3 langkah (Pilih Agent, Mode Privasi & Prompt, Tersambung) dengan dukungan 9 coding agent (Antigravity, Claude Code, Cursor, Codex, Gemini CLI, Windsurf, GitHub Copilot, OpenCode, Lainnya).',
+      },
+      {
+        category: 'new',
+        text: 'Pemindaian folder lokal di backend Rust yang otomatis melewati node_modules/target/.git serta memblokir file sensitif (.env, *.key, *.pem, secrets.*).',
+      },
+      {
+        category: 'new',
+        text: 'Workspace 3 kolom dengan peta berkas searchable, sematan konteks @file, dan Flow Composer untuk membuat langkah ngoding & prompt siap salin.',
+      },
+      {
+        category: 'new',
+        text: 'Sistem cek pembaruan aplikasi, catatan rilis "Apa yang Baru di Flowmingo", dan ikon burung Flamingo menggantikan huruf F.',
+      },
+    ],
+  },
+];
+
+export function normalizeVersion(tagOrVersion: string): string {
+  return tagOrVersion.trim().replace(/^v/i, '');
+}
+
+export function isNewerVersion(candidate: string, current: string): boolean {
+  const aParts = normalizeVersion(candidate).split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const bParts = normalizeVersion(current).split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(aParts.length, bParts.length);
+  for (let i = 0; i < len; i++) {
+    const a = aParts[i] ?? 0;
+    const b = bParts[i] ?? 0;
+    if (a > b) return true;
+    if (a < b) return false;
+  }
+  return false;
+}
+
+export function parseGitHubRelease(rel: GitHubReleasePayload): ReleaseNoteEntry | null {
+  const version = normalizeVersion(rel.tag ?? '');
+  if (!version) return null;
+  const embedded = RELEASE_NOTES.find((entry) => entry.version === version);
+  const rawBody = (rel.body ?? '').trim();
+  const parsedItems: ReleaseNoteItem[] = [];
+
+  if (rawBody) {
+    let currentCategory: ReleaseNoteItem['category'] = 'new';
+    for (const rawLine of rawBody.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^#{1,4}\s*(fix|bug|perbaik)/i.test(line)) {
+        currentCategory = 'fixed';
+        continue;
+      }
+      if (/^#{1,4}\s*(improv|change|update|enhance|peningkat)/i.test(line)) {
+        currentCategory = 'improved';
+        continue;
+      }
+      if (/^#{1,4}\s*(new|feat|what|baru)/i.test(line)) {
+        currentCategory = 'new';
+        continue;
+      }
+      const bullet = line.match(/^[-*•]\s+(.+)$/);
+      if (bullet) {
+        parsedItems.push({
+          category: currentCategory,
+          text: bullet[1].replace(/\*\*/g, '').trim(),
+        });
+      }
+    }
+  }
+
+  if (parsedItems.length > 0) {
+    return {
+      version,
+      title: (rel.name ?? '').replace(/^Flowmingo\s*/i, '').trim() || `Rilis v${version}`,
+      date: rel.publishedAt ? rel.publishedAt.slice(0, 10) : embedded?.date,
+      summary: embedded?.summary ?? parsedItems[0].text,
+      url: rel.url || embedded?.url,
+      items: parsedItems,
+    };
+  }
+
+  if (embedded) {
+    return {
+      ...embedded,
+      date: rel.publishedAt ? rel.publishedAt.slice(0, 10) : embedded.date,
+      url: rel.url || embedded.url,
+    };
+  }
+
+  return rawBody
+    ? {
+        version,
+        title: (rel.name ?? '').trim() || `Rilis v${version}`,
+        date: rel.publishedAt ? rel.publishedAt.slice(0, 10) : undefined,
+        summary: rawBody.split(/\r?\n/)[0]?.slice(0, 140) || `Flowmingo v${version}`,
+        url: rel.url,
+        items: [{ category: 'new', text: rawBody }],
+      }
+    : null;
+}
+
+export function mergeReleaseNotes(
+  remote: GitHubReleasePayload[],
+  currentVersion?: string,
+): ReleaseNoteEntry[] {
+  const byVersion = new Map<string, ReleaseNoteEntry>();
+  for (const entry of RELEASE_NOTES) {
+    byVersion.set(entry.version, entry);
+  }
+  for (const rel of remote) {
+    const parsed = parseGitHubRelease(rel);
+    if (parsed) {
+      const existing = byVersion.get(parsed.version);
+      if (!existing || parsed.items.length >= existing.items.length) {
+        byVersion.set(parsed.version, parsed);
+      }
+    }
+  }
+  const cleanCurrent = currentVersion ? normalizeVersion(currentVersion) : '';
+  return [...byVersion.values()].sort((a, b) => {
+    if (a.version === cleanCurrent && b.version !== cleanCurrent) return -1;
+    if (b.version === cleanCurrent && a.version !== cleanCurrent) return 1;
+    return isNewerVersion(b.version, a.version) ? 1 : isNewerVersion(a.version, b.version) ? -1 : 0;
+  });
+}

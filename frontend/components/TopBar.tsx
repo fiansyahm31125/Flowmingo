@@ -1,11 +1,14 @@
-import { RotateCcw, X, Zap } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 import type { WizardStep } from '../types/flowmingo';
+import { FlamingoLogo } from './FlamingoLogo';
+import { type AppUpdateState, UpdateStatusButton } from './UpdateNotice';
 import { WindowTitleControls } from './WindowTitleControls';
 
 interface TopBarProps {
   wizardStep: WizardStep;
   projectName: string | null;
   hasSyncedProject: boolean;
+  updater?: AppUpdateState;
   onResetWizard: () => void;
   onJumpToStep: (step: WizardStep) => void;
 }
@@ -14,6 +17,7 @@ export function TopBar({
   wizardStep,
   projectName,
   hasSyncedProject,
+  updater,
   onResetWizard,
   onJumpToStep,
 }: TopBarProps) {
@@ -25,14 +29,19 @@ export function TopBar({
       <div className="w-full max-w-6xl mx-auto px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-lg">
         <div
           data-tauri-drag-region
-          className="flex items-center gap-gutter-md min-w-0 flex-1 cursor-default"
+          aria-label="Flowmingo"
+          className="flex items-center gap-1.5 min-w-0 flex-1 cursor-default"
         >
           <div className="w-8 h-8 rounded bg-primary flex items-center justify-center text-on-primary shadow-[0_0_16px_-2px_rgba(249,115,22,0.5)] shrink-0">
-            <Zap className="w-5 h-5 fill-current" aria-hidden="true" />
+            <FlamingoLogo className="w-[22px] h-[22px]" />
           </div>
           <div className="flex items-center gap-gutter-sm min-w-0">
-            <span className="font-headline text-headline-md text-on-surface tracking-tight">
-              Flowmingo
+            <span className="sr-only-live">Flowmingo</span>
+            <span
+              aria-hidden="true"
+              className="font-headline text-headline-md text-on-surface tracking-tight"
+            >
+              lowmingo
             </span>
             <span className="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high border border-outline-variant font-label text-label-sm text-on-surface-variant truncate">
               {pillLabel}
@@ -50,6 +59,8 @@ export function TopBar({
               Buka Workspace
             </button>
           )}
+
+          {updater && <UpdateStatusButton updater={updater} />}
 
           <button
             type="button"
