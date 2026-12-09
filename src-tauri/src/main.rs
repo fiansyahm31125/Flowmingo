@@ -786,6 +786,11 @@ mod tests {
     fn tauri_config_has_valid_updater_plugin_config() {
         let raw = include_str!("../tauri.conf.json");
         let cfg: Value = serde_json::from_str(raw).expect("valid tauri.conf.json");
+        assert_eq!(
+            cfg["bundle"]["createUpdaterArtifacts"],
+            json!(true),
+            "bundle.createUpdaterArtifacts must be true for automatic updates"
+        );
         let updater = cfg["plugins"]["updater"]
             .as_object()
             .expect("plugins.updater must be an object (non-null) when tauri-plugin-updater is registered");

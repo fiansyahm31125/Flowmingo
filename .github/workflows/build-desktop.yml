@@ -110,13 +110,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-            printf '{"bundle":{"createUpdaterArtifacts":true}}\n' > src-tauri/tauri.updater.json
-            trap 'rm -f src-tauri/tauri.updater.json' EXIT
-            npm run tauri -- build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.json -- --locked
-          else
-            npm run tauri -- build --bundles ${{ matrix.bundles }} -- --locked
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Missing repository secret: TAURI_SIGNING_PRIVATE_KEY"
+            exit 1
           fi
+          npm run tauri -- build --bundles ${{ matrix.bundles }} -- --locked
       - name: Stage installer
         shell: bash
         env:
@@ -125,7 +123,6 @@ jobs:
           ARTIFACT: ${{ matrix.artifact }}
           UPDATE_TARGET: ${{ matrix.update_target }}
           UPDATE_PATTERN: ${{ matrix.update_package }}
-          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           shopt -s nullglob
           packages=( $PACKAGE_PATTERN )
@@ -136,14 +133,14 @@ jobs:
           extension=${packages[0]##*.}
           mkdir -p staged
           cp "${packages[0]}" "staged/$ARTIFACT-$VERSION.$extension"
-          if [[ "$HAS_SIGNING_KEY" == "true" ]]; then
-            updates=( $UPDATE_PATTERN )
-            if (( ${#updates[@]} == 1 )) && [[ -f "${updates[0]}.sig" ]]; then
-              safe_name=$(basename "${updates[0]}" | tr ' ' '-')
-              cp "${updates[0]}" "staged/update-$UPDATE_TARGET-$safe_name"
-              cp "${updates[0]}.sig" "staged/update-$UPDATE_TARGET-$safe_name.sig"
-            fi
+          updates=( $UPDATE_PATTERN )
+          if (( ${#updates[@]} != 1 )) || [[ ! -f "${updates[0]}.sig" ]]; then
+            echo "::error::Expected one signed updater package for $UPDATE_TARGET."
+            exit 1
           fi
+          safe_name=$(basename "${updates[0]}" | tr ' ' '-')
+          cp "${updates[0]}" "staged/update-$UPDATE_TARGET-$safe_name"
+          cp "${updates[0]}.sig" "staged/update-$UPDATE_TARGET-$safe_name.sig"
       - name: Verify and launch the app from the DMG
         if: runner.os == 'macOS'
         run: |
@@ -185,7 +182,7 @@ jobs:
           path: version/${{ needs.version.outputs.number }}
       - name: Archive version folder
         run: zip -q -r "flowmingo-$VERSION.zip" "version/$VERSION"
-      - name: Create updater manifest (if signed artifacts exist)
+      - name: Create updater manifest
         env:
           REPO: ${{ env.RELEASE_REPO }}
         run: |
@@ -198,40 +195,38 @@ jobs:
           for target in ("darwin-aarch64", "darwin-x86_64", "linux-x86_64", "windows-x86_64"):
               matches = glob.glob(str(folder / f"update-{target}-*.sig"))
               if len(matches) != 1:
-                  continue
+                  raise RuntimeError(f"Expected one signature for {target}")
               sig = Path(matches[0])
               package = Path(str(sig)[:-4])
-              if not package.is_file() or any(ch.isspace() for ch in package.name):
-                  continue
+              if not package.is_file():
+                  raise RuntimeError(f"Missing updater package for {target}")
+              if any(ch.isspace() for ch in package.name):
+                  raise RuntimeError(f"Updater package name contains whitespace: {package.name}")
               platforms[target] = {
                   "signature": sig.read_text().strip(),
                   "url": f"https://github.com/{os.environ['REPO']}/releases/download/v{version}/{package.name}",
               }
-          if len(platforms) == 4:
-              manifest = {
-                  "version": version,
-                  "notes": f"Flowmingo v{version}",
-                  "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                  "platforms": platforms,
-              }
-              Path("latest.json").write_text(json.dumps(manifest, indent=2))
+          manifest = {
+              "version": version,
+              "notes": f"Flowmingo v{version}",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": platforms,
+          }
+          Path("latest.json").write_text(json.dumps(manifest, indent=2))
           PY
       - name: Publish Source Repo Release (Flowmingo)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          shopt -s nullglob
           assets=(
             "version/$VERSION/flowmingo-windows-x64-$VERSION.exe"
             "version/$VERSION/flowmingo-linux-x64-$VERSION.deb"
             "version/$VERSION/flowmingo-macos-arm64-$VERSION.dmg"
             "version/$VERSION/flowmingo-macos-x64-$VERSION.dmg"
             version/$VERSION/update-*
+            latest.json
             "flowmingo-$VERSION.zip"
           )
-          if [[ -f latest.json ]]; then
-            assets+=( latest.json )
-          fi
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "v$VERSION" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
@@ -249,18 +244,15 @@ jobs:
             echo "::error::Missing repository secret: RELEASE_REPO_TOKEN"
             exit 1
           fi
-          shopt -s nullglob
           assets=(
             "version/$VERSION/flowmingo-windows-x64-$VERSION.exe"
             "version/$VERSION/flowmingo-linux-x64-$VERSION.deb"
             "version/$VERSION/flowmingo-macos-arm64-$VERSION.dmg"
             "version/$VERSION/flowmingo-macos-x64-$VERSION.dmg"
             version/$VERSION/update-*
+            latest.json
             "flowmingo-$VERSION.zip"
           )
-          if [[ -f latest.json ]]; then
-            assets+=( latest.json )
-          fi
           if gh release view "v$VERSION" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
             gh release upload "v$VERSION" "${assets[@]}" --repo "$RELEASE_REPO" --clobber
           else

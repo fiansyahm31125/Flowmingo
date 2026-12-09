@@ -78,7 +78,9 @@ export function useAppUpdate(onBeforeInstall?: () => Promise<void>): AppUpdateSt
     async (showResult: boolean) => {
       setBusy(true);
       setStatus('Memeriksa pembaruan…');
-      const currentVer = version || pkg.version;
+      const currentVer = desktop
+        ? await getVersion().catch(() => pkg.version)
+        : pkg.version;
 
       try {
         if (desktop) {
@@ -124,7 +126,7 @@ export function useAppUpdate(onBeforeInstall?: () => Promise<void>): AppUpdateSt
         setBusy(false);
       }
     },
-    [desktop, version],
+    [desktop],
   );
 
   useEffect(() => {
@@ -144,7 +146,22 @@ export function useAppUpdate(onBeforeInstall?: () => Promise<void>): AppUpdateSt
     setStatus('Menyimpan data & mengunduh pembaruan…');
     try {
       await onBeforeInstall?.();
-      await update.downloadAndInstall();
+      let downloaded = 0;
+      let contentLength = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === 'Started') {
+          contentLength = event.data.contentLength ?? 0;
+          setStatus('Mengunduh pembaruan 0%…');
+        } else if (event.event === 'Progress') {
+          downloaded += event.data.chunkLength;
+          if (contentLength > 0) {
+            const pct = Math.min(100, Math.round((downloaded / contentLength) * 100));
+            setStatus(`Mengunduh pembaruan ${pct}%…`);
+          }
+        } else if (event.event === 'Finished') {
+          setStatus('Memasang pembaruan…');
+        }
+      });
       await onBeforeInstall?.();
       setStatus('Memulai ulang Flowmingo…');
       await relaunch();

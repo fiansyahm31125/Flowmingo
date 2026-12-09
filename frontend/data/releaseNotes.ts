@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.2',
+    title: 'Auto-Update Otomatis Signed Tauri & Progress Unduhan',
+    date: '2026-12-09',
+    summary:
+      'Mengaktifkan signed updater artifacts (latest.json + .sig) pada rilis Flowmingo sehingga pembaruan aplikasi berjalan otomatis 1-klik dengan indikator progres.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Mengaktifkan bundle.createUpdaterArtifacts dan penandatanganan rilis TAURI_SIGNING_PRIVATE_KEY agar latest.json selalu diterbitkan di flowmingo-releases.',
+      },
+      {
+        category: 'improved',
+        text: 'Menambahkan persentase progres pengunduhan pembaruan secara langsung di dialog update sebelum aplikasi restart otomatis.',
+      },
+    ],
+  },
+  {
     version: '0.1.1',
     title: 'MCP Feature Hub, Obsidian Graph & Wiki',
     date: '2026-12-09',
