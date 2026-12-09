@@ -9,11 +9,9 @@ export type AgentId =
   | 'opencode'
   | 'lainnya';
 
-export type PrivacyMode = 'basic' | 'full';
+export type FeatureStatus = 'belum' | 'proses' | 'selesai';
 
-export type WizardStep = 1 | 2 | 3;
-
-export type CodingTaskMode = 'fitur' | 'refactor' | 'debug' | 'arsitektur';
+export type ActiveTab = 'features' | 'graph' | 'wiki' | 'mcp';
 
 export interface AgentOption {
   id: AgentId;
@@ -32,6 +30,53 @@ export interface AgentOption {
     | 'more';
 }
 
+export interface FeatureItem {
+  id: string;
+  title: string;
+  description: string;
+  module: string;
+  status: FeatureStatus;
+  files: string[];
+  wikiSlug?: string | null;
+  relatedFeatureIds: string[];
+  source: 'user' | 'mcp';
+  updatedAt: string;
+}
+
+export interface WikiPage {
+  slug: string;
+  title: string;
+  content: string;
+  tags: string[];
+  source: 'user' | 'mcp';
+  updatedAt: string;
+}
+
+export interface McpActivityEntry {
+  id: string;
+  tool: string;
+  summary: string;
+  timestamp: string;
+}
+
+export interface McpServerStatus {
+  running: boolean;
+  port: number;
+  endpoint: string;
+  dataPath: string;
+}
+
+export interface FlowmingoWorkspaceState {
+  projectName: string;
+  rootPath: string;
+  selectedAgent: AgentId;
+  features: FeatureItem[];
+  wikis: WikiPage[];
+  mcpLogs: McpActivityEntry[];
+}
+
+export type PrivacyMode = 'basic' | 'full';
+
 export interface ProjectFileEntry {
   relativePath: string;
   extension: string;
@@ -49,37 +94,4 @@ export interface ProjectScanResult {
   ignoredSensitiveCount: number;
   detectedStacks: string[];
   files: ProjectFileEntry[];
-}
-
-export interface FlowStepItem {
-  id: string;
-  title: string;
-  detail: string;
-  done: boolean;
-}
-
-export interface CodingSessionEntry {
-  id: string;
-  createdAt: string;
-  taskMode: CodingTaskMode;
-  goal: string;
-  agentId: AgentId;
-  privacyMode: PrivacyMode;
-  pinnedFiles: string[];
-  summary: string;
-  steps: FlowStepItem[];
-  impactedFiles: string[];
-  verifyCommand: string;
-  generatedPrompt: string;
-}
-
-export interface FlowmingoPersistedState {
-  selectedAgent: AgentId;
-  privacyMode: PrivacyMode;
-  wizardStep: WizardStep;
-  customIgnorePatterns: string[];
-  extraContextNote: string;
-  projectScan: ProjectScanResult | null;
-  pinnedFiles: string[];
-  sessions: CodingSessionEntry[];
 }

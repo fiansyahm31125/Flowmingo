@@ -1,30 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { StepAgentSelect } from './components/StepAgentSelect';
-import { StepPrivacyPrompt } from './components/StepPrivacyPrompt';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FeaturesView } from './components/FeaturesView';
+import { GraphView } from './components/GraphView';
+import { McpConnectView } from './components/McpConnectView';
 import { TopBar } from './components/TopBar';
 import { UpdateDialog, useAppUpdate } from './components/UpdateNotice';
-import { WizardStepper } from './components/WizardStepper';
-import { WorkspaceView } from './components/WorkspaceView';
-import { SAMPLE_DEMO_PROJECT } from './data/agents';
+import { WikiView } from './components/WikiView';
 import type {
+  ActiveTab,
   AgentId,
-  CodingSessionEntry,
-  FlowmingoPersistedState,
-  PrivacyMode,
-  ProjectScanResult,
-  WizardStep,
+  FeatureItem,
+  FeatureStatus,
+  FlowmingoWorkspaceState,
+  McpServerStatus,
 } from './types/flowmingo';
 import {
   backupBeforeUpdate,
+  getMcpStatus,
   loadPersistedState,
   savePersistedState,
+  subscribeWorkspaceUpdates,
 } from './utils/desktop';
 import { createInitialState } from './utils/flowmingo';
+import { slugify } from './utils/graph';
 
 export default function App() {
-  const [state, setState] = useState<FlowmingoPersistedState>(createInitialState);
+  const [state, setState] = useState<FlowmingoWorkspaceState>(createInitialState);
   const [hydrated, setHydrated] = useState(false);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('features');
+  const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
+  const [focusedGraphNodeId, setFocusedGraphNodeId] = useState<string | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus>({
+    running: false,
+    port: 4319,
+    endpoint: 'http://127.0.0.1:4319/mcp',
+    dataPath: '',
+  });
   const [announcement, setAnnouncement] = useState('');
+
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -33,12 +45,20 @@ export default function App() {
     void loadPersistedState().then((loaded) => {
       if (!active) return;
       if (loaded) {
-        setState((prev) => ({ ...prev, ...loaded }));
+        setState(loaded);
       }
       setHydrated(true);
     });
+    void getMcpStatus().then((status) => {
+      if (active) setMcpStatus(status);
+    });
+    const unsubscribe = subscribeWorkspaceUpdates((next) => {
+      setState(next);
+      setAnnouncement('Workspace diperbarui oleh AI melalui MCP');
+    });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -66,168 +86,240 @@ export default function App() {
     setAnnouncement(message);
   }, []);
 
-  const handleSelectAgent = (agent: AgentId) => {
-    setState((prev) => ({ ...prev, selectedAgent: agent }));
-  };
+  const doneCount = useMemo(
+    () => state.features.filter((f) => f.status === 'selesai').length,
+    [state.features],
+  );
 
-  const handleSelectMode = (mode: PrivacyMode) => {
-    setState((prev) => ({ ...prev, privacyMode: mode }));
-  };
-
-  const handleSelectStep = (step: WizardStep) => {
-    if (step === 3 && !state.projectScan) return;
-    setState((prev) => ({ ...prev, wizardStep: step }));
-  };
-
-  const handleUpdateScan = (scan: ProjectScanResult) => {
-    const defaultPins = scan.files.slice(0, 4).map((f) => f.relativePath);
-    setState((prev) => ({
-      ...prev,
-      projectScan: scan,
-      pinnedFiles:
-        prev.projectScan?.rootPath === scan.rootPath && prev.pinnedFiles.length > 0
-          ? prev.pinnedFiles
-          : defaultPins,
-    }));
-  };
-
-  const handleTogglePinFile = (relativePath: string) => {
+  const handleAddFeature = (input: {
+    title: string;
+    module: string;
+    status: FeatureStatus;
+    description: string;
+  }) => {
+    const id = slugify(input.title);
+    const now = new Date().toISOString();
     setState((prev) => {
-      const exists = prev.pinnedFiles.includes(relativePath);
-      const nextPins = exists
-        ? prev.pinnedFiles.filter((p) => p !== relativePath)
-        : [...prev.pinnedFiles, relativePath];
-      return { ...prev, pinnedFiles: nextPins };
+      const uniqueId = prev.features.some((f) => f.id === id)
+        ? `${id}-${Date.now().toString(36).slice(-4)}`
+        : id;
+      const item: FeatureItem = {
+        id: uniqueId,
+        title: input.title,
+        description: input.description,
+        module: input.module,
+        status: input.status,
+        files: [],
+        relatedFeatureIds: [],
+        source: 'user',
+        updatedAt: now,
+      };
+      return { ...prev, features: [item, ...prev.features] };
     });
+    announce(`Fitur ${input.title} ditambahkan`);
   };
 
-  const handleCreateSession = (entry: CodingSessionEntry) => {
+  const handleUpdateFeatureStatus = (id: string, status: FeatureStatus) => {
     setState((prev) => ({
       ...prev,
-      sessions: [entry, ...prev.sessions],
-    }));
-  };
-
-  const handleToggleSessionStep = (sessionId: string, stepId: string) => {
-    setState((prev) => ({
-      ...prev,
-      sessions: prev.sessions.map((s) =>
-        s.id !== sessionId
-          ? s
-          : {
-              ...s,
-              steps: s.steps.map((st) =>
-                st.id === stepId ? { ...st, done: !st.done } : st,
-              ),
-            },
+      features: prev.features.map((f) =>
+        f.id === id ? { ...f, status, updatedAt: new Date().toISOString() } : f,
       ),
     }));
+    announce(`Status fitur diubah menjadi ${status}`);
   };
 
-  const handleResetWizard = () => {
+  const handleDeleteFeature = (id: string) => {
     setState((prev) => ({
       ...prev,
-      wizardStep: 1,
+      features: prev.features.filter((f) => f.id !== id),
     }));
-    announce('Kembali ke langkah 1: Pilih Agent');
+    announce('Fitur dihapus');
   };
 
-  const activeScan = state.projectScan ?? SAMPLE_DEMO_PROJECT;
-  const isWorkspace = state.wizardStep === 3;
+  const handleUpsertWiki = (page: {
+    slug?: string;
+    title: string;
+    content: string;
+    tags: string[];
+  }): string => {
+    const slug = page.slug ? slugify(page.slug) : slugify(page.title);
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const exists = prev.wikis.some((w) => w.slug === slug);
+      const nextPage = {
+        slug,
+        title: page.title || slug,
+        content: page.content,
+        tags: page.tags,
+        source: 'user' as const,
+        updatedAt: now,
+      };
+      return {
+        ...prev,
+        wikis: exists
+          ? prev.wikis.map((w) => (w.slug === slug ? { ...w, ...nextPage } : w))
+          : [nextPage, ...prev.wikis],
+      };
+    });
+    return slug;
+  };
+
+  const handleDeleteWiki = (slug: string) => {
+    setState((prev) => ({
+      ...prev,
+      wikis: prev.wikis.filter((w) => w.slug !== slug),
+    }));
+    if (selectedWikiSlug === slug) {
+      setSelectedWikiSlug(null);
+    }
+    announce('Halaman wiki dihapus');
+  };
+
+  const handleOpenWikiForFeature = (feat: FeatureItem) => {
+    const targetSlug = feat.wikiSlug || slugify(feat.title);
+    const exists = state.wikis.some((w) => w.slug === targetSlug);
+    if (!exists) {
+      handleUpsertWiki({
+        slug: targetSlug,
+        title: feat.title,
+        content: `# ${feat.title}\n\nModul: **${feat.module}** · Status: **${feat.status}**\n\n${
+          feat.description || 'Dokumentasi fitur dan tautan arsitektur.'
+        }\n\nTerkait: [[Arsitektur MCP]]\n`,
+        tags: [slugify(feat.module)],
+      });
+      setState((prev) => ({
+        ...prev,
+        features: prev.features.map((f) =>
+          f.id === feat.id ? { ...f, wikiSlug: targetSlug } : f,
+        ),
+      }));
+    }
+    setSelectedWikiSlug(targetSlug);
+    setActiveTab('wiki');
+  };
+
+  const handleSimulateMcpSync = () => {
+    const now = new Date().toISOString();
+    const id = `mcp-audit-${Date.now().toString(36).slice(-4)}`;
+    const wikiSlug = `catatan-${id}`;
+    setState((prev) => ({
+      ...prev,
+      features: [
+        {
+          id,
+          title: 'Pemetaan Endpoint & Handler Otomatis',
+          description: 'Dipetakan otomatis oleh coding agent melalui MCP tool sync_project_structure.',
+          module: 'API',
+          status: 'proses',
+          files: ['src-tauri/src/mcp.rs'],
+          wikiSlug,
+          relatedFeatureIds: ['server-mcp-lokal'],
+          source: 'mcp',
+          updatedAt: now,
+        },
+        ...prev.features,
+      ],
+      wikis: [
+        {
+          slug: wikiSlug,
+          title: 'Catatan Endpoint MCP',
+          content:
+            '# Catatan Endpoint MCP\n\nHalaman ini dibuat otomatis oleh simulasi MCP dan terhubung ke [[Arsitektur MCP]] serta [[Peta Graph Pengetahuan]].',
+          tags: ['mcp', 'api'],
+          source: 'mcp',
+          updatedAt: now,
+        },
+        ...prev.wikis,
+      ],
+      mcpLogs: [
+        {
+          id: `log-${Date.now()}`,
+          tool: 'sync_project_structure',
+          summary: 'Simulasi MCP: menambah 1 fitur & 1 halaman wiki terhubung',
+          timestamp: now,
+        },
+        ...prev.mcpLogs,
+      ].slice(0, 30),
+    }));
+    announce('Simulasi sinkronisasi MCP berhasil');
+  };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-surface text-on-surface">
+    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
       <TopBar
-        wizardStep={state.wizardStep}
-        projectName={state.projectScan?.projectName ?? null}
-        hasSyncedProject={state.projectScan !== null}
+        activeTab={activeTab}
+        projectName={state.projectName}
+        featureCount={state.features.length}
+        doneCount={doneCount}
+        mcpStatus={mcpStatus}
         updater={updater}
-        onResetWizard={handleResetWizard}
-        onJumpToStep={handleSelectStep}
+        onSelectTab={setActiveTab}
       />
 
-      <main
-        className={`flex-1 flex flex-col items-center px-gutter-xl ${
-          isWorkspace ? 'py-gutter-xl justify-start' : 'py-section justify-center'
-        }`}
-      >
-        <div
-          className={`w-full flex flex-col gap-gutter-xl ${
-            isWorkspace ? 'max-w-6xl flex-1' : 'max-w-2xl'
-          }`}
-        >
-          <WizardStepper
-            currentStep={state.wizardStep}
-            hasSyncedProject={state.projectScan !== null}
-            onSelectStep={handleSelectStep}
+      <main className="flex-1 px-gutter-lg sm:px-gutter-xl py-gutter-lg flex flex-col">
+        {activeTab === 'features' && (
+          <FeaturesView
+            projectName={state.projectName}
+            features={state.features}
+            onAddFeature={handleAddFeature}
+            onUpdateFeatureStatus={handleUpdateFeatureStatus}
+            onDeleteFeature={handleDeleteFeature}
+            onOpenWikiForFeature={handleOpenWikiForFeature}
+            onViewInGraph={(featureId) => {
+              setFocusedGraphNodeId(`feature:${featureId}`);
+              setActiveTab('graph');
+            }}
           />
+        )}
 
-          {state.wizardStep === 1 && (
-            <StepAgentSelect
-              selectedAgent={state.selectedAgent}
-              privacyMode={state.privacyMode}
-              onSelectAgent={handleSelectAgent}
-              onSelectMode={handleSelectMode}
-              onContinue={() => setState((prev) => ({ ...prev, wizardStep: 2 }))}
-              onAnnounce={announce}
-            />
-          )}
+        {activeTab === 'graph' && (
+          <GraphView
+            features={state.features}
+            wikis={state.wikis}
+            focusedNodeId={focusedGraphNodeId}
+            onSelectNodeId={setFocusedGraphNodeId}
+            onOpenWikiSlug={(slug) => {
+              setSelectedWikiSlug(slug);
+              setActiveTab('wiki');
+            }}
+            onUpdateFeatureStatus={handleUpdateFeatureStatus}
+            onOpenFeaturesTab={() => setActiveTab('features')}
+          />
+        )}
 
-          {state.wizardStep === 2 && (
-            <StepPrivacyPrompt
-              selectedAgent={state.selectedAgent}
-              privacyMode={state.privacyMode}
-              projectScan={state.projectScan}
-              extraContextNote={state.extraContextNote}
-              customIgnorePatterns={state.customIgnorePatterns}
-              onSelectMode={handleSelectMode}
-              onUpdateProjectScan={handleUpdateScan}
-              onUpdateExtraNote={(note) =>
-                setState((prev) => ({ ...prev, extraContextNote: note }))
-              }
-              onBack={() => setState((prev) => ({ ...prev, wizardStep: 1 }))}
-              onConnect={() =>
-                setState((prev) => ({
-                  ...prev,
-                  projectScan: prev.projectScan ?? SAMPLE_DEMO_PROJECT,
-                  pinnedFiles:
-                    prev.pinnedFiles.length > 0
-                      ? prev.pinnedFiles
-                      : SAMPLE_DEMO_PROJECT.files.slice(0, 4).map((f) => f.relativePath),
-                  wizardStep: 3,
-                }))
-              }
-              onAnnounce={announce}
-            />
-          )}
+        {activeTab === 'wiki' && (
+          <WikiView
+            features={state.features}
+            wikis={state.wikis}
+            activeSlug={selectedWikiSlug}
+            onSelectSlug={setSelectedWikiSlug}
+            onUpsertWiki={handleUpsertWiki}
+            onDeleteWiki={handleDeleteWiki}
+            onViewInGraph={(slug) => {
+              setFocusedGraphNodeId(`wiki:${slug}`);
+              setActiveTab('graph');
+            }}
+          />
+        )}
 
-          {state.wizardStep === 3 && (
-            <WorkspaceView
-              selectedAgent={state.selectedAgent}
-              privacyMode={state.privacyMode}
-              projectScan={activeScan}
-              pinnedFiles={state.pinnedFiles}
-              extraContextNote={state.extraContextNote}
-              sessions={state.sessions}
-              onTogglePinFile={handleTogglePinFile}
-              onUpdateProjectScan={handleUpdateScan}
-              onCreateSession={handleCreateSession}
-              onToggleSessionStep={handleToggleSessionStep}
-              onChangeAgent={() => setState((prev) => ({ ...prev, wizardStep: 1 }))}
-              onTogglePrivacyMode={(mode) => {
-                handleSelectMode(mode);
-                if (state.projectScan) {
-                  setState((prev) => ({
-                    ...prev,
-                    privacyMode: mode,
-                    projectScan: prev.projectScan ? { ...prev.projectScan, mode } : null,
-                  }));
-                }
-              }}
-              onAnnounce={announce}
-            />
-          )}
-        </div>
+        {activeTab === 'mcp' && (
+          <McpConnectView
+            selectedAgent={state.selectedAgent}
+            projectName={state.projectName}
+            rootPath={state.rootPath}
+            mcpStatus={mcpStatus}
+            mcpLogs={state.mcpLogs}
+            onSelectAgent={(agent: AgentId) =>
+              setState((prev) => ({ ...prev, selectedAgent: agent }))
+            }
+            onAttachExistingProject={(name, path) =>
+              setState((prev) => ({ ...prev, projectName: name, rootPath: path }))
+            }
+            onSimulateMcpSync={handleSimulateMcpSync}
+            onAnnounce={announce}
+          />
+        )}
       </main>
 
       <UpdateDialog updater={updater} />

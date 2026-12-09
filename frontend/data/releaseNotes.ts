@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.1',
+    title: 'MCP Feature Hub, Obsidian Graph & Wiki',
+    date: '2026-12-09',
+    summary:
+      'Flowmingo kini hadir dengan server MCP lokal bawaan (HTTP & Stdio), manajemen fitur proyek berstatus, serta Knowledge Graph & Wiki Markdown ala Obsidian.',
+    items: [
+      {
+        category: 'new',
+        text: 'Server MCP lokal built-in di http://127.0.0.1:4319/mcp dan stdio bridge (mcp/flowmingo-mcp.mjs) dengan 8 tools (sync_project_structure, upsert_feature, set_feature_status, list_features, upsert_wiki, get_wiki, list_wiki, get_graph).',
+      },
+      {
+        category: 'new',
+        text: 'Tab Fitur dengan tambah cepat manual atau sinkronisasi otomatis via MCP, status Belum/Proses/Selesai, filter modul, dan progress bar.',
+      },
+      {
+        category: 'new',
+        text: 'Tab Graph interaktif (pan, zoom, drag node, filter tipe, inspektor relasi) dan tab Wiki Markdown dengan [[Wikilink]] klik langsung serta Tautan Balik (Backlinks).',
+      },
+    ],
+  },
+  {
     version: '0.1.0',
     title: 'Rilis Perdana Flowmingo Desktop',
     date: '2026-12-08',

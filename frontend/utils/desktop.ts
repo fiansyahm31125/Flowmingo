@@ -1,13 +1,15 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import { SAMPLE_DEMO_FILE_CONTENTS, SAMPLE_DEMO_PROJECT } from '../data/agents';
+import { createStarterWorkspaceState } from '../data/starterWorkspace';
 import type {
-  FlowmingoPersistedState,
+  FlowmingoWorkspaceState,
+  McpServerStatus,
   PrivacyMode,
   ProjectScanResult,
 } from '../types/flowmingo';
 
-const LOCAL_STORAGE_KEY = 'flowmingo.desktop.state.v1';
+const LOCAL_STORAGE_KEY = 'flowmingo.workspace.state.v2';
 
 export function isDesktopRuntime(): boolean {
   try {
@@ -17,11 +19,33 @@ export function isDesktopRuntime(): boolean {
   }
 }
 
-export async function loadPersistedState(): Promise<FlowmingoPersistedState | null> {
+export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceState {
+  const starter = createStarterWorkspaceState();
+  if (!raw || typeof raw !== 'object') {
+    return starter;
+  }
+  const obj = raw as Partial<FlowmingoWorkspaceState>;
+  const hasFeatures = Array.isArray(obj.features) && obj.features.length > 0;
+  const hasWikis = Array.isArray(obj.wikis) && obj.wikis.length > 0;
+
+  return {
+    projectName:
+      typeof obj.projectName === 'string' && obj.projectName.trim()
+        ? obj.projectName
+        : starter.projectName,
+    rootPath: typeof obj.rootPath === 'string' ? obj.rootPath : '',
+    selectedAgent: obj.selectedAgent ?? starter.selectedAgent,
+    features: hasFeatures ? obj.features! : starter.features,
+    wikis: hasWikis ? obj.wikis! : starter.wikis,
+    mcpLogs: Array.isArray(obj.mcpLogs) ? obj.mcpLogs : starter.mcpLogs,
+  };
+}
+
+export async function loadPersistedState(): Promise<FlowmingoWorkspaceState | null> {
   if (isDesktopRuntime()) {
     try {
-      const result = await invoke<FlowmingoPersistedState | null>('load_state');
-      if (result) return result;
+      const result = await invoke<unknown>('load_state');
+      if (result) return normalizeLoadedWorkspaceState(result);
     } catch {
       // Fall back to localStorage if IPC unavailable
     }
@@ -29,13 +53,13 @@ export async function loadPersistedState(): Promise<FlowmingoPersistedState | nu
   try {
     const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as FlowmingoPersistedState;
+    return normalizeLoadedWorkspaceState(JSON.parse(raw));
   } catch {
     return null;
   }
 }
 
-export async function savePersistedState(state: FlowmingoPersistedState): Promise<void> {
+export async function savePersistedState(state: FlowmingoWorkspaceState): Promise<void> {
   if (isDesktopRuntime()) {
     try {
       await invoke('save_state', { state });
@@ -50,7 +74,7 @@ export async function savePersistedState(state: FlowmingoPersistedState): Promis
   }
 }
 
-export async function backupBeforeUpdate(state: FlowmingoPersistedState): Promise<void> {
+export async function backupBeforeUpdate(state: FlowmingoWorkspaceState): Promise<void> {
   if (isDesktopRuntime()) {
     try {
       await invoke('backup_before_update', { state });
@@ -65,14 +89,56 @@ export async function backupBeforeUpdate(state: FlowmingoPersistedState): Promis
   }
 }
 
+export async function getMcpStatus(): Promise<McpServerStatus> {
+  if (isDesktopRuntime()) {
+    try {
+      return await invoke<McpServerStatus>('get_mcp_status');
+    } catch {
+      // Fall through to default info
+    }
+  }
+  return {
+    running: false,
+    port: 4319,
+    endpoint: 'http://127.0.0.1:4319/mcp',
+    dataPath: '',
+  };
+}
+
+export function subscribeWorkspaceUpdates(
+  onUpdate: (next: FlowmingoWorkspaceState) => void,
+): () => void {
+  if (!isDesktopRuntime()) {
+    return () => {};
+  }
+  let unlistenFn: (() => void) | null = null;
+  let disposed = false;
+
+  void listen<unknown>('flowmingo://workspace-updated', (event) => {
+    if (disposed) return;
+    onUpdate(normalizeLoadedWorkspaceState(event.payload));
+  }).then((fn) => {
+    if (disposed) {
+      fn();
+    } else {
+      unlistenFn = fn;
+    }
+  });
+
+  return () => {
+    disposed = true;
+    unlistenFn?.();
+  };
+}
+
 export async function pickProjectFolder(): Promise<string | null> {
   if (!isDesktopRuntime()) {
-    return SAMPLE_DEMO_PROJECT.rootPath;
+    return null;
   }
   const picked = await open({
     directory: true,
     multiple: false,
-    title: 'Pilih Folder Proyek untuk Disinkronkan ke Flowmingo',
+    title: 'Pilih Folder Proyek yang Sudah Ada',
   });
   if (typeof picked === 'string' && picked.trim().length > 0) {
     return picked;
@@ -82,38 +148,12 @@ export async function pickProjectFolder(): Promise<string | null> {
 
 export async function scanProjectFolder(
   rootPath: string,
-  mode: PrivacyMode,
+  mode: PrivacyMode = 'basic',
 ): Promise<ProjectScanResult> {
-  if (isDesktopRuntime() && rootPath !== SAMPLE_DEMO_PROJECT.rootPath) {
-    return invoke<ProjectScanResult>('scan_project_directory', {
-      rootPath,
-      mode,
-    });
-  }
-
-  return {
-    ...SAMPLE_DEMO_PROJECT,
-    rootPath: rootPath.trim() || SAMPLE_DEMO_PROJECT.rootPath,
-    projectName:
-      rootPath.trim().split(/[/\\]/).filter(Boolean).pop() ?? SAMPLE_DEMO_PROJECT.projectName,
+  return invoke<ProjectScanResult>('scan_project_directory', {
+    rootPath,
     mode,
-  };
-}
-
-export async function readProjectFileSnippet(
-  rootPath: string,
-  relativePath: string,
-): Promise<string> {
-  if (isDesktopRuntime() && rootPath !== SAMPLE_DEMO_PROJECT.rootPath) {
-    return invoke<string>('read_project_file', {
-      rootPath,
-      relativePath,
-    });
-  }
-  return (
-    SAMPLE_DEMO_FILE_CONTENTS[relativePath] ??
-    `// Pratinjau metadata untuk ${relativePath}\n// Pilih folder lokal melalui aplikasi desktop Tauri untuk membaca isi file asli.`
-  );
+  });
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

@@ -1,68 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_DEMO_PROJECT } from '../data/agents';
+import { STARTER_FEATURES } from '../data/starterWorkspace';
 import {
-  buildAgentPrompt,
-  buildSyncCommand,
-  estimateTokens,
-  filterProjectFiles,
-  generateCodingBlueprint,
+  filterFeatures,
+  getFeatureProgress,
+  nextFeatureStatus,
 } from './flowmingo';
 
-describe('flowmingo core helpers', () => {
-  it('builds CLI sync commands with accurate privacy flags', () => {
-    expect(buildSyncCommand('antigravity', 'basic')).toBe(
-      'npx @flowmingo/cli sync --agent antigravity --mode basic --ignore-env',
-    );
-    expect(buildSyncCommand('claude-code', 'full')).toBe(
-      'npx @flowmingo/cli sync --agent claude-code --mode full --encrypted-context',
-    );
+describe('flowmingo feature helpers', () => {
+  it('cycles feature status cleanly: belum -> proses -> selesai -> belum', () => {
+    expect(nextFeatureStatus('belum')).toBe('proses');
+    expect(nextFeatureStatus('proses')).toBe('selesai');
+    expect(nextFeatureStatus('selesai')).toBe('belum');
   });
 
-  it('builds an Indonesian AI coding prompt mentioning agent, privacy mode, and pinned files', () => {
-    const prompt = buildAgentPrompt({
-      agentId: 'cursor',
-      privacyMode: 'basic',
-      projectScan: SAMPLE_DEMO_PROJECT,
-      pinnedFiles: ['frontend/App.tsx', 'src-tauri/src/main.rs'],
-      goal: 'Tambahkan filter file berdasarkan ekstensi',
-      taskMode: 'fitur',
-    });
-
-    expect(prompt).toContain('Cursor');
-    expect(prompt).toContain('Basic Sync');
-    expect(prompt).toContain('@frontend/App.tsx');
-    expect(prompt).toContain('@src-tauri/src/main.rs');
-    expect(prompt).toContain('Tambahkan filter file berdasarkan ekstensi');
+  it('computes accurate feature completion counts and percentage', () => {
+    const stats = getFeatureProgress(STARTER_FEATURES);
+    expect(stats.total).toBe(6);
+    expect(stats.done).toBe(4);
+    expect(stats.inProgress).toBe(1);
+    expect(stats.todo).toBe(1);
+    expect(stats.percent).toBe(67);
   });
 
-  it('generates a coding blueprint with 3 actionable steps and stack-aware verify command', () => {
-    const blueprint = generateCodingBlueprint({
-      agentId: 'antigravity',
-      privacyMode: 'full',
-      taskMode: 'debug',
-      goal: 'Perbaiki error path traversal saat membaca file',
-      projectScan: SAMPLE_DEMO_PROJECT,
-      pinnedFiles: ['src-tauri/src/main.rs'],
-    });
+  it('filters features by query, status, and module', () => {
+    const uiProses = filterFeatures(STARTER_FEATURES, '', 'proses', 'UI');
+    expect(uiProses.map((f) => f.id)).toEqual(['graph-pengetahuan']);
 
-    expect(blueprint.steps).toHaveLength(3);
-    expect(blueprint.steps.every((s) => s.done === false)).toBe(true);
-    expect(blueprint.impactedFiles).toEqual(['src-tauri/src/main.rs']);
-    expect(blueprint.verifyCommand).toContain('cargo test');
-    expect(blueprint.generatedPrompt).toContain('Antigravity');
-  });
-
-  it('filters project files by path or language case-insensitively', () => {
-    const rustFiles = filterProjectFiles(SAMPLE_DEMO_PROJECT.files, 'rust');
-    expect(rustFiles.map((f) => f.relativePath)).toEqual(['src-tauri/src/main.rs']);
-
-    const allFiles = filterProjectFiles(SAMPLE_DEMO_PROJECT.files, '   ');
-    expect(allFiles).toHaveLength(SAMPLE_DEMO_PROJECT.files.length);
-  });
-
-  it('estimates token counts deterministically', () => {
-    expect(estimateTokens('')).toBe(0);
-    expect(estimateTokens('abcd')).toBe(1);
-    expect(estimateTokens('12345678')).toBe(2);
+    const byFile = filterFeatures(STARTER_FEATURES, 'mcp.rs', 'semua', 'semua');
+    expect(byFile.map((f) => f.id)).toEqual(['server-mcp-lokal']);
   });
 });

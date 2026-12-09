@@ -1,6 +1,12 @@
 # Flowmingo
 
-Aplikasi desktop **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** untuk menyinkronkan codebase lokal ke AI coding agent secara aman lewat alur 3 langkah (*Pilih Agent*, *Mode Privasi & Prompt*, *Tersambung Workspace*).
+Aplikasi desktop **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** sebagai **MCP Feature Hub + Obsidian Graph & Wiki** untuk memetakan fitur proyek yang sudah ada, melacak status pengerjaan (`Belum`, `Proses`, `Selesai`), serta mengelola dokumentasi `[[Wikilink]]`.
+
+## Integrasi MCP Lokal
+
+- **HTTP MCP (otomatis aktif saat aplikasi berjalan):** `http://127.0.0.1:4319/mcp`
+- **Stdio MCP Bridge (Node.js):** `node mcp/flowmingo-mcp.mjs`
+- **Tool MCP tersedia:** `sync_project_structure`, `upsert_feature`, `set_feature_status`, `list_features`, `upsert_wiki`, `get_wiki`, `list_wiki`, `get_graph`.
 
 ## Pengembangan Lokal
 

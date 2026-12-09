@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod mcp;
+
+use mcp::{McpServerStatus, McpSharedState};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -104,7 +108,7 @@ fn window_bounds_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
-fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or("State path has no parent directory.")?;
@@ -483,6 +487,17 @@ fn reset_window_size(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
+    if let Some(shared) = app.try_state::<Arc<McpSharedState>>() {
+        let primary = &shared.primary_path;
+        let backup = &shared.backup_path;
+        let pre_update = state_pre_update_path(&app)?;
+        if let Some(disk_val) = load_state_with_fallback(primary, backup, &pre_update) {
+            let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = mcp::normalize_workspace_state(disk_val.clone());
+            return Ok(Some(guard.clone()));
+        }
+        return Ok(None);
+    }
     let primary = state_path(&app)?;
     let backup = state_backup_path(&app)?;
     let pre_update = state_pre_update_path(&app)?;
@@ -491,18 +506,44 @@ fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
 
 #[tauri::command]
 fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
+    let normalized = mcp::normalize_workspace_state(state);
+    if let Some(shared) = app.try_state::<Arc<McpSharedState>>() {
+        let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = normalized.clone();
+        return shared.persist_locked(&guard);
+    }
     let primary = state_path(&app)?;
     let backup = state_backup_path(&app)?;
-    save_state_with_backup(&primary, &backup, &state)
+    save_state_with_backup(&primary, &backup, &normalized)
 }
 
 #[tauri::command]
 fn backup_before_update(app: AppHandle, state: Value) -> Result<(), String> {
+    let normalized = mcp::normalize_workspace_state(state);
+    let pre_update = state_pre_update_path(&app)?;
+    write_json_atomic(&pre_update, &normalized)?;
+    if let Some(shared) = app.try_state::<Arc<McpSharedState>>() {
+        let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = normalized.clone();
+        return shared.persist_locked(&guard);
+    }
     let primary = state_path(&app)?;
     let backup = state_backup_path(&app)?;
-    let pre_update = state_pre_update_path(&app)?;
-    write_json_atomic(&pre_update, &state)?;
-    save_state_with_backup(&primary, &backup, &state)
+    save_state_with_backup(&primary, &backup, &normalized)
+}
+
+#[tauri::command]
+fn get_mcp_status(app: AppHandle) -> Result<McpServerStatus, String> {
+    if let Some(shared) = app.try_state::<Arc<McpSharedState>>() {
+        Ok(shared.status())
+    } else {
+        Ok(McpServerStatus {
+            running: false,
+            port: mcp::DEFAULT_MCP_PORT,
+            endpoint: format!("http://127.0.0.1:{}/mcp", mcp::DEFAULT_MCP_PORT),
+            data_path: String::new(),
+        })
+    }
 }
 
 #[tauri::command]
@@ -567,6 +608,18 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            let primary = state_path(app.handle())
+                .map_err(|e| std::io::Error::other(e))?;
+            let backup = state_backup_path(app.handle())
+                .map_err(|e| std::io::Error::other(e))?;
+            let pre_update = state_pre_update_path(app.handle())
+                .map_err(|e| std::io::Error::other(e))?;
+            let initial = load_state_with_fallback(&primary, &backup, &pre_update)
+                .unwrap_or_else(|| json!({}));
+            let mcp_shared = Arc::new(McpSharedState::new(initial, primary, backup));
+            app.manage(Arc::clone(&mcp_shared));
+            mcp::start_mcp_server(mcp_shared, app.handle().clone());
+
             if let Some(main_win) = app.get_webview_window("main") {
                 let bounds_file = app.path().app_data_dir()?.join("window-bounds-v1.json");
                 let saved = load_window_bounds(&bounds_file);
@@ -636,6 +689,7 @@ fn main() {
             load_state,
             save_state,
             backup_before_update,
+            get_mcp_status,
             fetch_release_notes,
             reset_window_size,
             scan_project_directory,

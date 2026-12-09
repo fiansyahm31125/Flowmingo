@@ -12,5 +12,6 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["frontend/**/*.ts", "frontend/**/*.tsx"]
+  "include": ["frontend/**/*.ts", "frontend/**/*.tsx"],
+  "exclude": ["frontend/**/*.test.ts"]
 }
