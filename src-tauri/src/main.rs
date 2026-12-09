@@ -727,4 +727,31 @@ mod tests {
             .expect("safe file readable");
         assert_eq!(ok, "hello flowmingo");
     }
+
+    #[test]
+    fn tauri_config_has_valid_updater_plugin_config() {
+        let raw = include_str!("../tauri.conf.json");
+        let cfg: Value = serde_json::from_str(raw).expect("valid tauri.conf.json");
+        let updater = cfg["plugins"]["updater"]
+            .as_object()
+            .expect("plugins.updater must be an object (non-null) when tauri-plugin-updater is registered");
+        let pubkey = updater
+            .get("pubkey")
+            .and_then(|v| v.as_str())
+            .expect("plugins.updater.pubkey must be a string");
+        assert!(
+            pubkey.trim().len() > 20,
+            "plugins.updater.pubkey must be a non-empty minisign key"
+        );
+        let endpoints = updater
+            .get("endpoints")
+            .and_then(|v| v.as_array())
+            .expect("plugins.updater.endpoints must be an array");
+        assert!(
+            endpoints.iter().any(|e| {
+                e.as_str() == Some("https://github.com/fiansyahm31125/flowmingo-releases/releases/latest/download/latest.json")
+            }),
+            "plugins.updater.endpoints must include flowmingo-releases latest.json"
+        );
+    }
 }

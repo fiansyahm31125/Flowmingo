@@ -36,5 +36,13 @@
       "icons/icon.ico",
       "icons/icon.icns"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkzNzkwRjU1NzQ4QTdBN0UKUldSK2VvcDBWUTk1azduOEMyaFpFbTMwNEtNVnhicncvcTRMMTZ5UjFNcFJzMUNtZ1FxVUR0SGMK",
+      "endpoints": [
+        "https://github.com/fiansyahm31125/flowmingo-releases/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
