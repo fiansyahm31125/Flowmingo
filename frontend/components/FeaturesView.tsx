@@ -1,20 +1,29 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Circle,
   Clock3,
+  CornerDownRight,
   Cpu,
   FileCode2,
+  FolderTree,
   Network,
   Plus,
   Search,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import type { FeatureItem, FeatureStatus } from '../types/flowmingo';
 import {
-  filterFeatures,
+  type FeatureTreeNode,
+  filterFeatureTree,
+  flattenFeatureOptions,
   getFeatureProgress,
   nextFeatureStatus,
 } from '../utils/flowmingo';
@@ -27,8 +36,10 @@ interface FeaturesViewProps {
     module: string;
     status: FeatureStatus;
     description: string;
+    parentId?: string | null;
   }) => void;
   onUpdateFeatureStatus: (id: string, status: FeatureStatus) => void;
+  onChangeFeatureParent?: (id: string, parentId: string | null) => void;
   onDeleteFeature: (id: string) => void;
   onOpenWikiForFeature: (feature: FeatureItem) => void;
   onViewInGraph: (featureId: string) => void;
@@ -60,6 +71,7 @@ export function FeaturesView({
   features,
   onAddFeature,
   onUpdateFeatureStatus,
+  onChangeFeatureParent,
   onDeleteFeature,
   onOpenWikiForFeature,
   onViewInGraph,
@@ -67,11 +79,15 @@ export function FeaturesView({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FeatureStatus | 'semua'>('semua');
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
+  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
 
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState('Umum');
   const [newStatus, setNewStatus] = useState<FeatureStatus>('belum');
+  const [newParentId, setNewParentId] = useState<string>('');
   const [newDescription, setNewDescription] = useState('');
+
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   const modules = useMemo(() => {
     const set = new Set<string>(['semua']);
@@ -82,10 +98,62 @@ export function FeaturesView({
   }, [features]);
 
   const progress = useMemo(() => getFeatureProgress(features), [features]);
-  const filtered = useMemo(
-    () => filterFeatures(features, query, statusFilter, moduleFilter),
+  const treeNodes = useMemo(
+    () => filterFeatureTree(features, query, statusFilter, moduleFilter),
     [features, query, statusFilter, moduleFilter],
   );
+  const parentOptions = useMemo(() => flattenFeatureOptions(features), [features]);
+  const selectedParentFeature = useMemo(
+    () => (newParentId ? features.find((f) => f.id === newParentId) ?? null : null),
+    [features, newParentId],
+  );
+
+  const collapsibleIds = useMemo(() => {
+    const ids: string[] = [];
+    function collect(nodes: FeatureTreeNode[]) {
+      for (const n of nodes) {
+        if (n.children.length > 0) {
+          ids.push(n.feature.id);
+          collect(n.children);
+        }
+      }
+    }
+    collect(treeNodes);
+    return ids;
+  }, [treeNodes]);
+
+  function toggleCollapse(id: string) {
+    setCollapsedIds((prev) => ({
+      ...prev,
+      [id]: !prev[id],
+    }));
+  }
+
+  function handleExpandAll() {
+    setCollapsedIds({});
+  }
+
+  function handleCollapseAll() {
+    const next: Record<string, boolean> = {};
+    for (const id of collapsibleIds) {
+      next[id] = true;
+    }
+    setCollapsedIds(next);
+  }
+
+  function handleStartSubFeature(parent: FeatureItem) {
+    setNewParentId(parent.id);
+    if (parent.module.trim()) {
+      setNewModule(parent.module.trim());
+    }
+    setCollapsedIds((prev) => {
+      const next = { ...prev };
+      delete next[parent.id];
+      return next;
+    });
+    titleInputRef.current?.focus();
+    titleInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
 
   function handleQuickAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -96,10 +164,242 @@ export function FeaturesView({
       module: newModule.trim() || 'Umum',
       status: newStatus,
       description: newDescription.trim(),
+      parentId: newParentId || null,
     });
+    if (newParentId) {
+      setCollapsedIds((prev) => {
+        const next = { ...prev };
+        delete next[newParentId];
+        return next;
+      });
+    }
     setNewTitle('');
     setNewDescription('');
     setNewStatus('belum');
+  }
+
+  function renderTreeNode(node: FeatureTreeNode) {
+    const feat = node.feature;
+    const isRoot = node.depth === 0;
+    const hasChildren = node.children.length > 0;
+    const isCollapsed = Boolean(collapsedIds[feat.id]);
+    const meta = STATUS_META[feat.status];
+    const StatusIcon = meta.icon;
+
+    return (
+      <li key={feat.id} className="list-none">
+        <article
+          className={`rounded-lg border p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-sm transition-colors duration-state-change ${
+            isRoot
+              ? 'bg-surface-container border-outline hover:border-outline-variant'
+              : 'bg-surface-container-low/95 border-outline/90 hover:border-primary/40'
+          } ${!node.matchedDirectly ? 'opacity-80' : ''}`}
+        >
+          {/* Top row: Tree toggle / Lineage + Status + Badges */}
+          <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {hasChildren ? (
+                <button
+                  type="button"
+                  onClick={() => toggleCollapse(feat.id)}
+                  aria-expanded={!isCollapsed}
+                  aria-label={
+                    isCollapsed
+                      ? `Buka ${node.children.length} sub-fitur dari ${feat.title}`
+                      : `Tutup sub-fitur dari ${feat.title}`
+                  }
+                  className="inline-flex items-center justify-center w-6 h-6 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary/60 cursor-pointer shrink-0"
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              ) : isRoot ? (
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded bg-surface-container-high/60 border border-outline/60 text-primary shrink-0"
+                >
+                  <FolderTree className="w-3.5 h-3.5" />
+                </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center justify-center w-5 h-5 text-primary shrink-0"
+                >
+                  <CornerDownRight className="w-3.5 h-3.5" />
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateFeatureStatus(feat.id, nextFeatureStatus(feat.status))
+                }
+                title="Klik untuk ubah status (Belum -> Proses -> Selesai)"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-label text-label-sm shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${meta.badgeClass}`}
+              >
+                <StatusIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{meta.label}</span>
+              </button>
+
+              {isRoot ? (
+                <span className="px-2 py-0.5 rounded bg-primary/15 border border-primary/40 font-code text-[10px] uppercase tracking-wider text-primary">
+                  ROOT
+                </span>
+              ) : (
+                <span
+                  title={`Bagian dari: ${node.ancestorTitles.join(' > ')}`}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant/70 font-label text-[11px] text-on-surface-variant max-w-xs truncate"
+                >
+                  <span>Bagian dari:</span>
+                  <strong className="text-on-surface font-semibold truncate">
+                    {node.ancestorTitles.join(' › ')}
+                  </strong>
+                </span>
+              )}
+
+              {node.subtreeStats.total > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-surface-container-high border border-outline font-code text-[11px] text-on-surface-variant tabular-nums">
+                  {node.subtreeStats.done}/{node.subtreeStats.total} sub-fitur selesai
+                </span>
+              )}
+
+              {!node.matchedDirectly && (
+                <span className="px-2 py-0.5 rounded bg-surface-container-high border border-outline font-code text-[10px] text-on-surface-variant">
+                  Induk konteks
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              <span className="px-2 py-0.5 rounded bg-surface-container-high border border-outline font-label text-label-sm text-on-surface-variant">
+                {feat.module}
+              </span>
+              <span
+                title={
+                  feat.source === 'mcp'
+                    ? 'Ditambahkan/diperbarui oleh AI via MCP'
+                    : 'Ditambahkan manual oleh user'
+                }
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant"
+              >
+                {feat.source === 'mcp' ? (
+                  <Cpu className="w-3 h-3 text-primary" aria-hidden="true" />
+                ) : (
+                  <User className="w-3 h-3 text-on-surface-variant" aria-hidden="true" />
+                )}
+                <span>{feat.source === 'mcp' ? 'MCP' : 'Manual'}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* Feature Title, Description & Files */}
+          <div className={isRoot ? 'pl-8' : 'pl-7'}>
+            <h2
+              className={`font-title ${
+                isRoot ? 'text-title-md' : 'text-title-sm'
+              } text-on-surface`}
+            >
+              {feat.title}
+            </h2>
+            {feat.description && (
+              <p className="font-body text-body-sm text-on-surface-variant mt-1">
+                {feat.description}
+              </p>
+            )}
+
+            {feat.files.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {feat.files.slice(0, 4).map((file) => (
+                  <span
+                    key={file}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant"
+                  >
+                    <FileCode2 className="w-3 h-3 text-primary" aria-hidden="true" />
+                    <span>{file}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Action Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline/60">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleStartSubFeature(feat)}
+                title={`Tambah sub-fitur di bawah ${feat.title}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-burnt-orange-tint/40 border border-primary/50 text-primary hover:bg-burnt-orange-tint/70 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sub-fitur</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenWikiForFeature(feat)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary/60 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{feat.wikiSlug ? 'Buka Wiki' : 'Buat Wiki'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewInGraph(feat.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-primary hover:border-primary/60 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Network className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Graph</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {onChangeFeatureParent && (
+                <label className="inline-flex items-center gap-1">
+                  <span className="sr-only-live">Ubah induk fitur {feat.title}</span>
+                  <select
+                    aria-label={`Induk untuk ${feat.title}`}
+                    value={feat.parentId ?? ''}
+                    onChange={(e) =>
+                      onChangeFeatureParent(feat.id, e.target.value || null)
+                    }
+                    className="max-w-[170px] rounded bg-surface-container-low border border-outline px-2 py-1 font-label text-[11px] text-on-surface-variant hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <option value="">Induk: Root</option>
+                    {flattenFeatureOptions(features, feat.id).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {`${'— '.repeat(opt.depth)}${opt.label}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <button
+                type="button"
+                aria-label={`Hapus fitur ${feat.title}`}
+                title="Hapus fitur"
+                onClick={() => onDeleteFeature(feat.id)}
+                className="p-1.5 rounded text-on-surface-variant hover:text-error hover:bg-error/10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </article>
+
+        {hasChildren && !isCollapsed && (
+          <ul
+            aria-label={`Sub-fitur dari ${feat.title}`}
+            className="ml-4 sm:ml-7 pl-4 border-l-2 border-outline-variant/75 flex flex-col gap-2.5 mt-2.5"
+          >
+            {node.children.map((child) => renderTreeNode(child))}
+          </ul>
+        )}
+      </li>
+    );
   }
 
   return (
@@ -112,10 +412,10 @@ export function FeaturesView({
         <div className="flex flex-wrap items-center justify-between gap-gutter-md">
           <div>
             <h1 className="font-headline text-headline-md text-on-surface">
-              Struktur Fitur — {projectName}
+              Pohon Fitur (Root &amp; Sub-fitur) — {projectName}
             </h1>
             <p className="font-body text-body-sm text-on-surface-variant mt-0.5">
-              AI mengisi &amp; memperbarui fitur proyek yang sudah ada lewat MCP, atau Anda bisa tambah dan ubah statusnya langsung di sini.
+              Setiap sub-fitur berada di bawah fitur root-nya agar alur dan bagian fiturnya selalu jelas, baik diisi manual maupun lewat MCP.
             </p>
           </div>
 
@@ -145,28 +445,70 @@ export function FeaturesView({
         </div>
       </section>
 
-      {/* Simple 1-Row Quick Add Feature Bar */}
+      {/* Quick Add Root / Sub-feature Form */}
       <form
         onSubmit={handleQuickAdd}
-        aria-label="Tambah fitur baru"
+        aria-label="Tambah fitur atau sub-fitur baru"
         className="rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-sm"
       >
-        <div className="flex flex-col sm:flex-row gap-gutter-sm">
+        {selectedParentFeature && (
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-burnt-orange-tint/40 border border-primary/50">
+            <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-primary">
+              <CornerDownRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Menambah sub-fitur di bawah: <strong>{selectedParentFeature.title}</strong>
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setNewParentId('')}
+              aria-label="Batalkan pilihan induk, buat sebagai fitur root"
+              className="inline-flex items-center gap-1 text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Root</span>
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-col lg:flex-row gap-gutter-sm">
           <div className="flex-1 min-w-0">
             <label htmlFor="quick-feature-title" className="sr-only-live">
-              Nama fitur baru
+              Nama fitur atau sub-fitur baru
             </label>
             <input
+              ref={titleInputRef}
               id="quick-feature-title"
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Tambah fitur baru... (contoh: Ekspor laporan PDF atau Refresh token otomatis)"
+              placeholder={
+                selectedParentFeature
+                  ? `Tambah sub-fitur untuk "${selectedParentFeature.title}"...`
+                  : 'Tambah fitur root atau pilih induk di kanan...'
+              }
               className="w-full rounded-md bg-surface-container-low border border-outline px-gutter-md py-gutter-sm font-body text-body-md text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
+            <label htmlFor="quick-feature-parent" className="sr-only-live">
+              Induk / Root fitur
+            </label>
+            <select
+              id="quick-feature-parent"
+              value={newParentId}
+              onChange={(e) => setNewParentId(e.target.value)}
+              className="max-w-[220px] rounded-md bg-surface-container-low border border-outline px-3 py-gutter-sm font-label text-label-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <option value="">Root (Fitur Utama)</option>
+              {parentOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {`${'— '.repeat(opt.depth)}${opt.label}`}
+                </option>
+              ))}
+            </select>
+
             <label htmlFor="quick-feature-module" className="sr-only-live">
               Nama modul
             </label>
@@ -176,7 +518,7 @@ export function FeaturesView({
               value={newModule}
               onChange={(e) => setNewModule(e.target.value)}
               placeholder="Modul"
-              className="w-28 rounded-md bg-surface-container-low border border-outline px-3 py-gutter-sm font-label text-label-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="w-24 rounded-md bg-surface-container-low border border-outline px-3 py-gutter-sm font-label text-label-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             />
 
             <label htmlFor="quick-feature-status" className="sr-only-live">
@@ -199,7 +541,7 @@ export function FeaturesView({
               className="inline-flex items-center gap-1.5 px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary font-label text-label-lg hover:bg-burnt-orange-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Tambah Fitur</span>
+              <span>{selectedParentFeature ? 'Tambah Sub-fitur' : 'Tambah Fitur'}</span>
             </button>
           </div>
         </div>
@@ -221,7 +563,7 @@ export function FeaturesView({
         )}
       </form>
 
-      {/* Filter & Search Toolbar */}
+      {/* Filter, Expand/Collapse & Search Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-gutter-md">
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status fitur">
           {(['semua', 'belum', 'proses', 'selesai'] as const).map((st) => {
@@ -266,6 +608,27 @@ export function FeaturesView({
               </option>
             ))}
           </select>
+
+          {collapsibleIds.length > 0 && (
+            <div className="flex items-center gap-1 ml-1">
+              <button
+                type="button"
+                onClick={handleExpandAll}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-container border border-outline font-label text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <ChevronsUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Buka Semua</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCollapseAll}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-container border border-outline font-label text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <ChevronsDownUp className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Tutup Semua</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="relative w-full sm:w-64">
@@ -281,129 +644,25 @@ export function FeaturesView({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari fitur atau file..."
+            placeholder="Cari fitur, root, atau file..."
             className="w-full rounded-md bg-surface-container border border-outline pl-9 pr-3 py-1.5 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           />
         </div>
       </div>
 
-      {/* Feature List */}
-      {filtered.length === 0 ? (
+      {/* Hierarchical Root -> Sub-feature Tree */}
+      {treeNodes.length === 0 ? (
         <div className="rounded-lg bg-surface-container border border-dashed border-outline-variant p-gutter-xl text-center">
           <p className="font-title text-title-sm text-on-surface">
             Belum ada fitur yang cocok dengan filter ini
           </p>
           <p className="font-body text-body-sm text-on-surface-variant mt-1">
-            Tambahkan fitur lewat form di atas atau sinkronkan langsung dari AI via MCP.
+            Tambahkan fitur root atau sub-fitur lewat form di atas, atau sinkronkan langsung dari AI via MCP.
           </p>
         </div>
       ) : (
-        <ul className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
-          {filtered.map((feat) => {
-            const meta = STATUS_META[feat.status];
-            const StatusIcon = meta.icon;
-            return (
-              <li
-                key={feat.id}
-                className="rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-md hover:border-outline-variant transition-colors duration-state-change"
-              >
-                <div className="flex flex-col gap-gutter-sm">
-                  <div className="flex items-start justify-between gap-gutter-sm">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateFeatureStatus(feat.id, nextFeatureStatus(feat.status))
-                      }
-                      title="Klik untuk ubah status (Belum → Proses → Selesai)"
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-label text-label-sm shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${meta.badgeClass}`}
-                    >
-                      <StatusIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{meta.label}</span>
-                    </button>
-
-                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      <span className="px-2 py-0.5 rounded bg-surface-container-high border border-outline font-label text-label-sm text-on-surface-variant">
-                        {feat.module}
-                      </span>
-                      <span
-                        title={feat.source === 'mcp' ? 'Ditambahkan/diperbarui oleh AI via MCP' : 'Ditambahkan manual oleh user'}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant"
-                      >
-                        {feat.source === 'mcp' ? (
-                          <Cpu className="w-3 h-3 text-primary" aria-hidden="true" />
-                        ) : (
-                          <User className="w-3 h-3 text-on-surface-variant" aria-hidden="true" />
-                        )}
-                        <span>{feat.source === 'mcp' ? 'MCP' : 'Manual'}</span>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <h2
-                      className={`font-title text-title-md ${
-                        feat.status === 'selesai'
-                          ? 'text-on-surface'
-                          : 'text-on-surface'
-                      }`}
-                    >
-                      {feat.title}
-                    </h2>
-                    {feat.description && (
-                      <p className="font-body text-body-sm text-on-surface-variant mt-1">
-                        {feat.description}
-                      </p>
-                    )}
-                  </div>
-
-                  {feat.files.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {feat.files.slice(0, 3).map((file) => (
-                        <span
-                          key={file}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant"
-                        >
-                          <FileCode2 className="w-3 h-3 text-primary" aria-hidden="true" />
-                          <span>{file}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-outline/70">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenWikiForFeature(feat)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary/60 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{feat.wikiSlug ? 'Buka Wiki' : 'Buat Wiki'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onViewInGraph(feat.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-primary hover:border-primary/60 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                    >
-                      <Network className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Graph</span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-label={`Hapus fitur ${feat.title}`}
-                    title="Hapus fitur"
-                    onClick={() => onDeleteFeature(feat.id)}
-                    className="p-1.5 rounded text-on-surface-variant hover:text-error hover:bg-error/10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error"
-                  >
-                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+        <ul aria-label="Pohon fitur root" className="flex flex-col gap-gutter-md">
+          {treeNodes.map((rootNode) => renderTreeNode(rootNode))}
         </ul>
       )}
     </div>

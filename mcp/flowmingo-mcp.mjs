@@ -87,18 +87,19 @@ function saveStateFile(state) {
 const TOOL_DEFINITIONS = [
   {
     name: 'list_features',
-    description: 'Daftar fitur di proyek Flowmingo beserta status (belum/proses/selesai), modul, dan berkas terkait.',
+    description: 'Daftar fitur di proyek Flowmingo dalam struktur root -> sub-fitur beserta status (belum/proses/selesai), parentId, modul, dan berkas terkait.',
     inputSchema: {
       type: 'object',
       properties: {
         status: { type: 'string', enum: ['belum', 'proses', 'selesai'] },
         module: { type: 'string' },
+        parentId: { type: 'string', description: "Filter berdasarkan ID induk, atau 'root' untuk fitur utama saja." },
       },
     },
   },
   {
     name: 'upsert_feature',
-    description: 'Tambah atau perbarui satu fitur pada struktur proyek Flowmingo tanpa membuat proyek baru.',
+    description: 'Tambah atau perbarui satu fitur (root atau sub-fitur dengan parentId/parentTitle, serta mendukung array children bersarang) pada struktur proyek Flowmingo.',
     inputSchema: {
       type: 'object',
       required: ['title'],
@@ -108,6 +109,9 @@ const TOOL_DEFINITIONS = [
         description: { type: 'string' },
         module: { type: 'string' },
         status: { type: 'string', enum: ['belum', 'proses', 'selesai'] },
+        parentId: { type: 'string', description: 'ID fitur root/induk jika ini sub-fitur.' },
+        parentTitle: { type: 'string', description: 'Judul fitur root/induk (otomatis dislugifikasi menjadi parentId).' },
+        children: { type: 'array', items: { type: 'object' }, description: 'Daftar sub-fitur bersarang di bawah fitur ini.' },
         files: { type: 'array', items: { type: 'string' } },
         wikiSlug: { type: 'string' },
         relatedFeatureIds: { type: 'array', items: { type: 'string' } },
@@ -129,7 +133,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'sync_project_structure',
-    description: 'Isi atau sinkronkan struktur fitur dan halaman wiki dari codebase proyek yang sudah ada sekaligus.',
+    description: 'Isi atau sinkronkan pohon struktur fitur (mendukung parentId maupun array children bersarang untuk root -> sub-fitur) dan halaman wiki dari codebase proyek yang sudah ada sekaligus.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -185,16 +189,34 @@ function appendLog(state, tool, summary) {
   state.mcpLogs = state.mcpLogs.slice(0, 30);
 }
 
-function upsertFeature(state, args) {
+function resolveParentId(args, selfId, inheritedParentId = null) {
+  const rawInherited = inheritedParentId ? String(inheritedParentId).trim() : '';
+  let candidate = null;
+  if (rawInherited) {
+    candidate = rawInherited;
+  } else if (args?.parentId && String(args.parentId).trim()) {
+    candidate = slugify(args.parentId);
+  } else if (args?.parentTitle && String(args.parentTitle).trim()) {
+    candidate = slugify(args.parentTitle);
+  }
+  return candidate && candidate !== selfId ? candidate : null;
+}
+
+function upsertFeature(state, args, inheritedParentId = null, inheritedModule = null) {
   const title = String(args?.title || '').trim();
   if (!title) throw new Error("Parameter 'title' wajib diisi.");
   const id = args?.id ? slugify(args.id) : slugify(title);
+  const moduleName =
+    String(args?.module || '').trim() ||
+    String(inheritedModule || '').trim() ||
+    'Umum';
   const item = {
     id,
     title,
     description: String(args?.description || '').trim(),
-    module: String(args?.module || 'Umum').trim() || 'Umum',
+    module: moduleName,
     status: normalizeStatus(args?.status),
+    parentId: resolveParentId(args, id, inheritedParentId),
     files: Array.isArray(args?.files) ? args.files.map((f) => String(f).trim()).filter(Boolean) : [],
     wikiSlug: args?.wikiSlug ? slugify(args.wikiSlug) : undefined,
     relatedFeatureIds: Array.isArray(args?.relatedFeatureIds)
@@ -209,6 +231,20 @@ function upsertFeature(state, args) {
   if (idx >= 0) state.features[idx] = item;
   else state.features.push(item);
   return item;
+}
+
+function upsertFeatureTree(state, args, inheritedParentId = null, inheritedModule = null) {
+  const item = upsertFeature(state, args, inheritedParentId, inheritedModule);
+  let count = 1;
+  if (Array.isArray(args?.children)) {
+    for (const child of args.children) {
+      if (child?.title && String(child.title).trim()) {
+        const res = upsertFeatureTree(state, child, item.id, item.module);
+        count += res.count;
+      }
+    }
+  }
+  return { item, count };
 }
 
 function upsertWiki(state, args) {
@@ -239,6 +275,13 @@ function buildGraph(state) {
       modules.add(f.module);
       edges.push({ source: `module:${slugify(f.module)}`, target: `feature:${f.id}`, kind: 'module' });
     }
+    if (f.parentId && String(f.parentId).trim()) {
+      edges.push({
+        source: `feature:${slugify(f.parentId)}`,
+        target: `feature:${f.id}`,
+        kind: 'hierarchy',
+      });
+    }
     if (f.wikiSlug) {
       edges.push({ source: `feature:${f.id}`, target: `wiki:${f.wikiSlug}`, kind: 'docs' });
     }
@@ -268,7 +311,7 @@ function handleLocalJsonRpc(req) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } },
-        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.2' },
+        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.3' },
       },
     };
   }
@@ -285,14 +328,28 @@ function handleLocalJsonRpc(req) {
       if (tool === 'list_features') {
         const statusFilter = args.status ? normalizeStatus(args.status) : null;
         const modFilter = args.module ? String(args.module).toLowerCase() : null;
-        const items = state.features.filter(
-          (f) => (!statusFilter || normalizeStatus(f.status) === statusFilter)
-            && (!modFilter || String(f.module || '').toLowerCase().includes(modFilter)),
-        );
+        const hasParentFilter = typeof args.parentId === 'string';
+        const rawParentFilter = hasParentFilter ? args.parentId.trim() : '';
+        const items = state.features.filter((f) => {
+          const okStatus = !statusFilter || normalizeStatus(f.status) === statusFilter;
+          const okMod = !modFilter || String(f.module || '').toLowerCase().includes(modFilter);
+          let okParent = true;
+          if (hasParentFilter) {
+            const currentPid = f.parentId ? String(f.parentId).trim() : '';
+            if (!rawParentFilter || rawParentFilter.toLowerCase() === 'root') {
+              okParent = !currentPid;
+            } else {
+              okParent = Boolean(currentPid) && slugify(currentPid) === slugify(rawParentFilter);
+            }
+          }
+          return okStatus && okMod && okParent;
+        });
         payload = { projectName: state.projectName, total: items.length, features: items };
       } else if (tool === 'upsert_feature') {
-        payload = upsertFeature(state, args);
-        appendLog(state, 'upsert_feature', `Fitur '${payload.title}' (${payload.status})`);
+        const res = upsertFeatureTree(state, args);
+        payload = res.item;
+        const subInfo = res.count > 1 ? ` + ${res.count - 1} sub-fitur` : '';
+        appendLog(state, 'upsert_feature', `Fitur '${payload.title}' (${payload.status})${subInfo}`);
         mutated = true;
       } else if (tool === 'set_feature_status') {
         const nextStatus = normalizeStatus(args.status);
@@ -313,7 +370,10 @@ function handleLocalJsonRpc(req) {
         let fc = 0;
         let wc = 0;
         for (const f of Array.isArray(args.features) ? args.features : []) {
-          if (f?.title) { upsertFeature(state, f); fc += 1; }
+          if (f?.title && String(f.title).trim()) {
+            const res = upsertFeatureTree(state, f);
+            fc += res.count;
+          }
         }
         for (const w of Array.isArray(args.wikis) ? args.wikis : []) {
           if (w?.title) { upsertWiki(state, w); wc += 1; }

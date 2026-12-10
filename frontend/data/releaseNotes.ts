@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.3',
+    title: 'Kontrol Jendela Desktop & Pohon Fitur Root → Sub-fitur',
+    date: '2026-12-10',
+    summary:
+      'Menghadirkan titlebar desktop khusus dengan tombol Minimize/Maximize/Exit yang selalu terlihat di pojok kanan atas serta daftar fitur hierarkis Root → Sub-fitur yang terhubung ke Graph dan MCP.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Memasang titlebar frameless khusus di tepi atas dengan tombol Minimize, Maximize/Restore, dan Exit yang konsisten pada jendela desktop Flowmingo.',
+      },
+      {
+        category: 'new',
+        text: 'Struktur pohon fitur Root → Sub-fitur lengkap dengan tombol + Sub-fitur, badge "Bagian dari: <Root>", lipat/buka cabang, dan progres sub-fitur.',
+      },
+      {
+        category: 'improved',
+        text: 'Garis hierarki Root → Sub-fitur pada Knowledge Graph Obsidian, navigasi induk/anak di Inspektor, serta dukungan parentId dan children bersarang di MCP HTTP & Stdio.',
+      },
+    ],
+  },
+  {
     version: '0.1.2',
     title: 'Auto-Update Otomatis Signed Tauri & Progress Unduhan',
     date: '2026-12-09',

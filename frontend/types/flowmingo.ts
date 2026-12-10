@@ -36,6 +36,7 @@ export interface FeatureItem {
   description: string;
   module: string;
   status: FeatureStatus;
+  parentId?: string | null;
   files: string[];
   wikiSlug?: string | null;
   relatedFeatureIds: string[];

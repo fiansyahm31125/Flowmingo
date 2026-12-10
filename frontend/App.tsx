@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { FeaturesView } from './components/FeaturesView';
+import { FlamingoLogo } from './components/FlamingoLogo';
 import { GraphView } from './components/GraphView';
 import { McpConnectView } from './components/McpConnectView';
 import { TopBar } from './components/TopBar';
 import { UpdateDialog, useAppUpdate } from './components/UpdateNotice';
 import { WikiView } from './components/WikiView';
+import { WindowTitleControls } from './components/WindowTitleControls';
 import type {
   ActiveTab,
   AgentId,
@@ -16,11 +19,12 @@ import type {
 import {
   backupBeforeUpdate,
   getMcpStatus,
+  isDesktopRuntime,
   loadPersistedState,
   savePersistedState,
   subscribeWorkspaceUpdates,
 } from './utils/desktop';
-import { createInitialState } from './utils/flowmingo';
+import { createInitialState, wouldCreateCycle } from './utils/flowmingo';
 import { slugify } from './utils/graph';
 
 export default function App() {
@@ -86,6 +90,7 @@ export default function App() {
     setAnnouncement(message);
   }, []);
 
+  const desktop = isDesktopRuntime();
   const doneCount = useMemo(
     () => state.features.filter((f) => f.status === 'selesai').length,
     [state.features],
@@ -96,6 +101,7 @@ export default function App() {
     module: string;
     status: FeatureStatus;
     description: string;
+    parentId?: string | null;
   }) => {
     const id = slugify(input.title);
     const now = new Date().toISOString();
@@ -103,18 +109,23 @@ export default function App() {
       const uniqueId = prev.features.some((f) => f.id === id)
         ? `${id}-${Date.now().toString(36).slice(-4)}`
         : id;
+      const validParentId =
+        input.parentId && prev.features.some((f) => f.id === input.parentId)
+          ? input.parentId
+          : null;
       const item: FeatureItem = {
         id: uniqueId,
         title: input.title,
         description: input.description,
         module: input.module,
         status: input.status,
+        parentId: validParentId,
         files: [],
         relatedFeatureIds: [],
         source: 'user',
         updatedAt: now,
       };
-      return { ...prev, features: [item, ...prev.features] };
+      return { ...prev, features: [...prev.features, item] };
     });
     announce(`Fitur ${input.title} ditambahkan`);
   };
@@ -129,11 +140,40 @@ export default function App() {
     announce(`Status fitur diubah menjadi ${status}`);
   };
 
+  const handleChangeFeatureParent = (id: string, nextParentId: string | null) => {
+    setState((prev) => {
+      if (wouldCreateCycle(id, nextParentId, prev.features)) {
+        return prev;
+      }
+      const cleanNext =
+        nextParentId && prev.features.some((f) => f.id === nextParentId)
+          ? nextParentId
+          : null;
+      return {
+        ...prev,
+        features: prev.features.map((f) =>
+          f.id === id
+            ? { ...f, parentId: cleanNext, updatedAt: new Date().toISOString() }
+            : f,
+        ),
+      };
+    });
+    announce('Induk fitur diperbarui');
+  };
+
   const handleDeleteFeature = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      features: prev.features.filter((f) => f.id !== id),
-    }));
+    setState((prev) => {
+      const target = prev.features.find((f) => f.id === id);
+      const fallbackParentId = target?.parentId ?? null;
+      return {
+        ...prev,
+        features: prev.features
+          .filter((f) => f.id !== id)
+          .map((f) =>
+            f.parentId === id ? { ...f, parentId: fallbackParentId } : f,
+          ),
+      };
+    });
     announce('Fitur dihapus');
   };
 
@@ -212,6 +252,9 @@ export default function App() {
           description: 'Dipetakan otomatis oleh coding agent melalui MCP tool sync_project_structure.',
           module: 'API',
           status: 'proses',
+          parentId: prev.features.some((f) => f.id === 'sistem-mcp-hub')
+            ? 'sistem-mcp-hub'
+            : null,
           files: ['src-tauri/src/mcp.rs'],
           wikiSlug,
           relatedFeatureIds: ['server-mcp-lokal'],
@@ -247,6 +290,35 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+      {desktop && (
+        <div
+          data-tauri-drag-region
+          className="h-9 w-full pl-3 bg-[#070C1D] border-b border-outline flex items-center justify-between shrink-0 select-none"
+        >
+          <div
+            data-tauri-drag-region
+            className="flex items-center gap-2 min-w-0 pointer-events-none"
+          >
+            <FlamingoLogo className="w-4 h-4 text-primary shrink-0" />
+            <span className="font-code text-[11px] text-on-surface-variant truncate">
+              Flowmingo · {state.projectName}
+            </span>
+          </div>
+          <div
+            data-tauri-drag-region
+            onDoubleClick={() => {
+              try {
+                void getCurrentWindow().toggleMaximize().catch(() => {});
+              } catch {
+                // Ignore in mocked desktop previews
+              }
+            }}
+            className="flex-1 self-stretch"
+          />
+          <WindowTitleControls heightClass="h-9" />
+        </div>
+      )}
+
       <TopBar
         activeTab={activeTab}
         projectName={state.projectName}
@@ -264,6 +336,7 @@ export default function App() {
             features={state.features}
             onAddFeature={handleAddFeature}
             onUpdateFeatureStatus={handleUpdateFeatureStatus}
+            onChangeFeatureParent={handleChangeFeatureParent}
             onDeleteFeature={handleDeleteFeature}
             onOpenWikiForFeature={handleOpenWikiForFeature}
             onViewInGraph={(featureId) => {

@@ -2,7 +2,6 @@ import { BookOpen, Layers, Network, Plug } from 'lucide-react';
 import type { ActiveTab, McpServerStatus } from '../types/flowmingo';
 import { FlamingoLogo } from './FlamingoLogo';
 import { type AppUpdateState, UpdateStatusButton } from './UpdateNotice';
-import { WindowTitleControls } from './WindowTitleControls';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -35,7 +34,6 @@ export function TopBar({
       <div className="w-full max-w-7xl mx-auto px-gutter-lg sm:px-gutter-xl py-2.5 flex flex-wrap items-center justify-between gap-gutter-md">
         {/* Brand lockup with Flamingo icon replacing letter F */}
         <div
-          data-tauri-drag-region
           aria-label="Flowmingo"
           className="flex items-center gap-1.5 min-w-0 cursor-default"
         >
@@ -118,8 +116,6 @@ export function TopBar({
           </button>
 
           {updater && <UpdateStatusButton updater={updater} />}
-
-          <WindowTitleControls />
         </div>
       </div>
     </header>

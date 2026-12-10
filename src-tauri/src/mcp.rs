@@ -215,6 +215,17 @@ fn build_graph_payload(state: &Value) -> Value {
                     "kind": "docs",
                 }));
             }
+            if let Some(parent_id) = f["parentId"]
+                .as_str()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                edges.push(json!({
+                    "source": format!("feature:{}", slugify(parent_id)),
+                    "target": format!("feature:{id}"),
+                    "kind": "hierarchy",
+                }));
+            }
             if let Some(rels) = f["relatedFeatureIds"].as_array() {
                 for r in rels {
                     if let Some(rel_id) = r.as_str().filter(|s| !s.is_empty()) {
@@ -268,18 +279,19 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "list_features",
-            "description": "Daftar fitur di proyek Flowmingo beserta status (belum/proses/selesai), modul, dan berkas terkait.",
+            "description": "Daftar fitur di proyek Flowmingo dalam struktur root -> sub-fitur beserta status (belum/proses/selesai), parentId, modul, dan berkas terkait.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "status": { "type": "string", "enum": ["belum", "proses", "selesai"] },
-                    "module": { "type": "string" }
+                    "module": { "type": "string" },
+                    "parentId": { "type": "string", "description": "Filter berdasarkan ID induk, atau 'root' untuk fitur utama saja." }
                 }
             }
         },
         {
             "name": "upsert_feature",
-            "description": "Tambah atau perbarui satu fitur pada struktur proyek Flowmingo tanpa membuat proyek baru.",
+            "description": "Tambah atau perbarui satu fitur (root atau sub-fitur dengan parentId/parentTitle, serta mendukung array children bersarang) pada struktur proyek Flowmingo.",
             "inputSchema": {
                 "type": "object",
                 "required": ["title"],
@@ -289,6 +301,9 @@ fn tool_definitions() -> Value {
                     "description": { "type": "string" },
                     "module": { "type": "string" },
                     "status": { "type": "string", "enum": ["belum", "proses", "selesai"] },
+                    "parentId": { "type": "string", "description": "ID fitur root/induk jika ini sub-fitur." },
+                    "parentTitle": { "type": "string", "description": "Judul fitur root/induk (otomatis dislugifikasi menjadi parentId)." },
+                    "children": { "type": "array", "items": { "type": "object" }, "description": "Daftar sub-fitur bersarang di bawah fitur ini." },
                     "files": { "type": "array", "items": { "type": "string" } },
                     "wikiSlug": { "type": "string" },
                     "relatedFeatureIds": { "type": "array", "items": { "type": "string" } }
@@ -310,7 +325,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "sync_project_structure",
-            "description": "Isi atau sinkronkan struktur fitur dan halaman wiki dari codebase proyek yang sudah ada sekaligus.",
+            "description": "Isi atau sinkronkan pohon struktur fitur (mendukung parentId maupun array children bersarang untuk root -> sub-fitur) dan halaman wiki dari codebase proyek yang sudah ada sekaligus.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -359,7 +374,41 @@ fn tool_definitions() -> Value {
     ])
 }
 
-fn upsert_feature_in_state(state: &mut Value, args: &Value) -> Value {
+fn resolve_parent_id(
+    args: &Value,
+    self_id: &str,
+    inherited_parent_id: Option<&str>,
+) -> Value {
+    let raw_parent = inherited_parent_id
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            args["parentId"]
+                .as_str()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .map(|s| slugify(&s))
+        })
+        .or_else(|| {
+            args["parentTitle"]
+                .as_str()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .map(|s| slugify(&s))
+        });
+
+    match raw_parent {
+        Some(pid) if !pid.is_empty() && pid != self_id => json!(pid),
+        _ => Value::Null,
+    }
+}
+
+fn upsert_feature_with_parent(
+    state: &mut Value,
+    args: &Value,
+    inherited_parent_id: Option<&str>,
+    inherited_module: Option<&str>,
+) -> Value {
     let title = args["title"].as_str().unwrap_or("Fitur Tanpa Nama").trim();
     let raw_id = args["id"].as_str().map(|s| s.trim()).filter(|s| !s.is_empty());
     let id = raw_id
@@ -370,9 +419,11 @@ fn upsert_feature_in_state(state: &mut Value, args: &Value) -> Value {
         .as_str()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
+        .or_else(|| inherited_module.map(|s| s.trim()).filter(|s| !s.is_empty()))
         .unwrap_or("Umum")
         .to_owned();
     let status = normalize_status(args["status"].as_str());
+    let parent_val = resolve_parent_id(args, &id, inherited_parent_id);
     let files = args["files"]
         .as_array()
         .map(|arr| {
@@ -401,6 +452,7 @@ fn upsert_feature_in_state(state: &mut Value, args: &Value) -> Value {
         "description": description,
         "module": module,
         "status": status,
+        "parentId": parent_val,
         "files": files,
         "wikiSlug": if wiki_slug.is_empty() { Value::Null } else { json!(wiki_slug) },
         "relatedFeatureIds": related,
@@ -420,6 +472,34 @@ fn upsert_feature_in_state(state: &mut Value, args: &Value) -> Value {
         features.push(item.clone());
     }
     item
+}
+
+fn upsert_feature_tree_in_state(
+    state: &mut Value,
+    args: &Value,
+    inherited_parent_id: Option<&str>,
+    inherited_module: Option<&str>,
+) -> (Value, usize) {
+    let item = upsert_feature_with_parent(state, args, inherited_parent_id, inherited_module);
+    let mut count = 1usize;
+    let current_id = item["id"].as_str().unwrap_or("").to_owned();
+    let current_module = item["module"].as_str().unwrap_or("Umum").to_owned();
+
+    if let Some(children) = args["children"].as_array() {
+        for child in children {
+            if child["title"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+                let (_, sub_count) = upsert_feature_tree_in_state(
+                    state,
+                    child,
+                    Some(current_id.as_str()),
+                    Some(current_module.as_str()),
+                );
+                count += sub_count;
+            }
+        }
+    }
+
+    (item, count)
 }
 
 fn upsert_wiki_in_state(state: &mut Value, args: &Value) -> Value {
@@ -464,6 +544,7 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> Result<(Value, b
         "list_features" => {
             let status_filter = args["status"].as_str().map(|s| normalize_status(Some(s)));
             let module_filter = args["module"].as_str().map(|s| s.trim().to_ascii_lowercase());
+            let parent_filter = args["parentId"].as_str().map(|s| s.trim().to_owned());
             let items: Vec<Value> = state["features"]
                 .as_array()
                 .cloned()
@@ -479,7 +560,15 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> Result<(Value, b
                             .to_ascii_lowercase()
                             .contains(m)
                     });
-                    ok_status && ok_mod
+                    let ok_parent = parent_filter.as_ref().is_none_or(|raw_pid| {
+                        let current_pid = f["parentId"].as_str().unwrap_or("").trim();
+                        if raw_pid.is_empty() || raw_pid.eq_ignore_ascii_case("root") {
+                            current_pid.is_empty()
+                        } else {
+                            !current_pid.is_empty() && slugify(current_pid) == slugify(raw_pid)
+                        }
+                    });
+                    ok_status && ok_mod && ok_parent
                 })
                 .collect();
             Ok((
@@ -496,11 +585,20 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> Result<(Value, b
             if title.is_empty() {
                 return Err("Parameter 'title' wajib diisi.".to_owned());
             }
-            let item = upsert_feature_in_state(state, args);
+            let (item, count) = upsert_feature_tree_in_state(state, args, None, None);
+            let sub_info = if count > 1 {
+                format!(" + {} sub-fitur", count - 1)
+            } else {
+                String::new()
+            };
             append_mcp_log(
                 state,
                 "upsert_feature",
-                format!("Fitur '{}' ({})", title, item["status"].as_str().unwrap_or("belum")),
+                format!(
+                    "Fitur '{}' ({}){sub_info}",
+                    title,
+                    item["status"].as_str().unwrap_or("belum")
+                ),
             );
             Ok((item, true))
         }
@@ -544,8 +642,8 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> Result<(Value, b
             if let Some(arr) = args["features"].as_array() {
                 for entry in arr {
                     if entry["title"].as_str().is_some_and(|t| !t.trim().is_empty()) {
-                        upsert_feature_in_state(state, entry);
-                        f_count += 1;
+                        let (_, count) = upsert_feature_tree_in_state(state, entry, None, None);
+                        f_count += count;
                     }
                 }
             }
@@ -986,6 +1084,83 @@ mod tests {
         }));
         assert!(edges.iter().any(|e| {
             e["source"] == "wiki:arsitektur-auth" && e["target"] == "wiki:middleware-guard"
+        }));
+    }
+
+    #[test]
+    fn mcp_sync_nested_children_and_hierarchy_graph_edges() {
+        let mut state = normalize_workspace_state(json!({}));
+        let sync_req = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "sync_project_structure",
+                "arguments": {
+                    "features": [
+                        {
+                            "title": "Sistem Auth",
+                            "module": "Security",
+                            "status": "proses",
+                            "children": [
+                                {
+                                    "title": "Login Google OAuth",
+                                    "status": "selesai",
+                                    "files": ["src/oauth.rs"]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let (sync_resp, mutated) = handle_mcp_jsonrpc(&sync_req, &mut state);
+        assert!(mutated);
+        assert_eq!(sync_resp.unwrap()["result"]["structuredContent"]["syncedFeatures"], 2);
+
+        let upsert_sub = json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_feature",
+                "arguments": {
+                    "title": "Refresh Token",
+                    "parentId": "sistem-auth",
+                    "module": "Security",
+                    "status": "belum"
+                }
+            }
+        });
+        let (_, mutated_sub) = handle_mcp_jsonrpc(&upsert_sub, &mut state);
+        assert!(mutated_sub);
+
+        let features = state["features"].as_array().unwrap();
+        let oauth = features.iter().find(|f| f["id"] == "login-google-oauth").unwrap();
+        let refresh = features.iter().find(|f| f["id"] == "refresh-token").unwrap();
+        assert_eq!(oauth["parentId"], "sistem-auth");
+        assert_eq!(refresh["parentId"], "sistem-auth");
+
+        let graph_req = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": { "name": "get_graph", "arguments": {} }
+        });
+        let (graph_resp, _) = handle_mcp_jsonrpc(&graph_req, &mut state);
+        let edges = graph_resp.unwrap()["result"]["structuredContent"]["edges"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(edges.iter().any(|e| {
+            e["source"] == "feature:sistem-auth"
+                && e["target"] == "feature:login-google-oauth"
+                && e["kind"] == "hierarchy"
+        }));
+        assert!(edges.iter().any(|e| {
+            e["source"] == "feature:sistem-auth"
+                && e["target"] == "feature:refresh-token"
+                && e["kind"] == "hierarchy"
         }));
     }
 }

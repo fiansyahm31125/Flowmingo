@@ -13,7 +13,15 @@ const LOCAL_STORAGE_KEY = 'flowmingo.workspace.state.v2';
 
 export function isDesktopRuntime(): boolean {
   try {
-    return isTauri();
+    if (isTauri()) return true;
+  } catch {
+    // Ignore errors from @tauri-apps/api/core check
+  }
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window)
+    );
   } catch {
     return false;
   }
@@ -28,6 +36,16 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
   const hasFeatures = Array.isArray(obj.features) && obj.features.length > 0;
   const hasWikis = Array.isArray(obj.wikis) && obj.wikis.length > 0;
 
+  const features = hasFeatures
+    ? obj.features!.map((f) => ({
+        ...f,
+        parentId:
+          typeof f.parentId === 'string' && f.parentId.trim()
+            ? f.parentId.trim()
+            : null,
+      }))
+    : starter.features;
+
   return {
     projectName:
       typeof obj.projectName === 'string' && obj.projectName.trim()
@@ -35,7 +53,7 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
         : starter.projectName,
     rootPath: typeof obj.rootPath === 'string' ? obj.rootPath : '',
     selectedAgent: obj.selectedAgent ?? starter.selectedAgent,
-    features: hasFeatures ? obj.features! : starter.features,
+    features,
     wikis: hasWikis ? obj.wikis! : starter.wikis,
     mcpLogs: Array.isArray(obj.mcpLogs) ? obj.mcpLogs : starter.mcpLogs,
   };

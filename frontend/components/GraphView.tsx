@@ -125,6 +125,17 @@ export function GraphView({
     selectedNode?.kind === 'feature'
       ? features.find((f) => f.id === selectedNode.rawId) ?? null
       : null;
+  const selectedParentFeature =
+    selectedFeature?.parentId
+      ? features.find((f) => f.id === selectedFeature.parentId) ?? null
+      : null;
+  const selectedChildFeatures = useMemo(
+    () =>
+      selectedFeature
+        ? features.filter((f) => f.parentId === selectedFeature.id)
+        : [],
+    [features, selectedFeature],
+  );
   const selectedWiki =
     selectedNode?.kind === 'wiki'
       ? wikis.find((w) => w.slug === selectedNode.rawId) ?? null
@@ -290,6 +301,17 @@ export function GraphView({
               <pattern id="obsidian-dots" width="24" height="24" patternUnits="userSpaceOnUse">
                 <circle cx="2" cy="2" r="1" fill="#292F48" />
               </pattern>
+              <marker
+                id="arrow-hierarchy"
+                viewBox="0 0 10 10"
+                refX="18"
+                refY="5"
+                markerWidth="5"
+                markerHeight="5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#FB923C" />
+              </marker>
             </defs>
             <rect width="820" height="520" fill="url(#obsidian-dots)" />
 
@@ -304,11 +326,13 @@ export function GraphView({
                   edge.source === activeHighlightId ||
                   edge.target === activeHighlightId;
                 const strokeColor =
-                  edge.kind === 'wikilink'
-                    ? '#38BDF8'
-                    : edge.kind === 'docs'
-                      ? '#F97316'
-                      : '#475569';
+                  edge.kind === 'hierarchy'
+                    ? '#FB923C'
+                    : edge.kind === 'wikilink'
+                      ? '#38BDF8'
+                      : edge.kind === 'docs'
+                        ? '#F97316'
+                        : '#475569';
                 return (
                   <line
                     key={edge.id}
@@ -317,9 +341,20 @@ export function GraphView({
                     x2={dst.x}
                     y2={dst.y}
                     stroke={strokeColor}
-                    strokeWidth={isLit && activeHighlightId ? 2 : 1.2}
+                    strokeWidth={
+                      edge.kind === 'hierarchy'
+                        ? isLit && activeHighlightId
+                          ? 2.4
+                          : 1.6
+                        : isLit && activeHighlightId
+                          ? 2
+                          : 1.2
+                    }
                     strokeDasharray={edge.kind === 'related' ? '4 4' : undefined}
-                    strokeOpacity={isLit ? 0.72 : 0.15}
+                    markerEnd={
+                      edge.kind === 'hierarchy' ? 'url(#arrow-hierarchy)' : undefined
+                    }
+                    strokeOpacity={isLit ? 0.8 : 0.15}
                   />
                 );
               })}
@@ -407,6 +442,10 @@ export function GraphView({
               <span className="w-2.5 h-2.5 rounded-full bg-[#A78BFA]" />
               Modul
             </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 bg-[#FB923C]" />
+              Root → Sub-fitur
+            </span>
           </div>
         </div>
 
@@ -445,6 +484,42 @@ export function GraphView({
 
               {selectedFeature && (
                 <div className="flex flex-col gap-gutter-sm">
+                  {selectedParentFeature && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectNodeId(`feature:${selectedParentFeature.id}`)}
+                      className="text-left px-2.5 py-1.5 rounded bg-burnt-orange-tint/40 border border-primary/40 text-body-sm text-on-surface hover:border-primary cursor-pointer"
+                    >
+                      <span className="block font-label text-[10px] uppercase text-primary">
+                        Induk (Root)
+                      </span>
+                      <span className="font-label text-label-sm truncate block">
+                        ↳ Bagian dari: {selectedParentFeature.title}
+                      </span>
+                    </button>
+                  )}
+
+                  {selectedChildFeatures.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <span className="font-label text-[11px] text-on-surface-variant">
+                        Sub-fitur ({selectedChildFeatures.length}):
+                      </span>
+                      <ul className="flex flex-col gap-1">
+                        {selectedChildFeatures.map((child) => (
+                          <li key={child.id}>
+                            <button
+                              type="button"
+                              onClick={() => onSelectNodeId(`feature:${child.id}`)}
+                              className="w-full text-left px-2.5 py-1 rounded bg-surface-container-low border border-outline hover:border-primary/60 font-body text-body-sm text-on-surface cursor-pointer truncate"
+                            >
+                              ↳ {child.title}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {selectedFeature.description && (
                     <p className="font-body text-body-sm text-on-surface-variant">
                       {selectedFeature.description}

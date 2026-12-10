@@ -30,6 +30,15 @@ describe('graph & wiki markdown engine', () => {
     expect(graph.nodes.some((n) => n.kind === 'module')).toBe(true);
     expect(graph.edges.some((e) => e.kind === 'wikilink')).toBe(true);
     expect(graph.edges.some((e) => e.kind === 'docs')).toBe(true);
+    expect(graph.edges.some((e) => e.kind === 'hierarchy')).toBe(true);
+    expect(
+      graph.edges.some(
+        (e) =>
+          e.kind === 'hierarchy' &&
+          e.source === 'feature:sistem-mcp-hub' &&
+          e.target === 'feature:server-mcp-lokal',
+      ),
+    ).toBe(true);
 
     for (const node of graph.nodes) {
       expect(Number.isFinite(node.x)).toBe(true);

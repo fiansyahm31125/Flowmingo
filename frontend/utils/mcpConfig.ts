@@ -71,8 +71,8 @@ export function buildAiBootstrapPrompt(
     pathHint,
     '',
     'Langkah:',
-    '1. Panggil `sync_project_structure` untuk memasukkan daftar fitur yang sudah ada beserta statusnya (`selesai` / `proses` / `belum`), modul, dan file terkait.',
+    '1. Panggil `sync_project_structure` untuk memasukkan daftar fitur secara hierarkis (fitur root/utama beserta sub-fiturnya menggunakan `parentId` atau array `children`), modul, file terkait, dan status (`selesai` / `proses` / `belum`).',
     '2. Untuk setiap fitur utama atau modul penting, panggil `upsert_wiki` untuk menulis catatan arsitektur singkat dengan tautan `[[Nama Halaman]]` ala Obsidian.',
-    '3. Setiap kali menyelesaikan atau memulai fitur baru, panggil `set_feature_status` atau `upsert_feature` agar daftar fitur di Flowmingo selalu sinkron.',
+    '3. Setiap kali menyelesaikan, memulai, atau menambah sub-fitur baru, panggil `set_feature_status` atau `upsert_feature` (sertakan `parentId` / `parentTitle` agar jelas bagian dari fitur root mana).',
   ].join('\n');
 }

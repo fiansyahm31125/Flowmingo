@@ -18,7 +18,7 @@ export interface GraphEdge {
   id: string;
   source: string;
   target: string;
-  kind: 'module' | 'docs' | 'related' | 'wikilink';
+  kind: 'module' | 'docs' | 'related' | 'wikilink' | 'hierarchy';
 }
 
 export interface KnowledgeGraphData {
@@ -190,6 +190,9 @@ export function buildKnowledgeGraph(
       if (showModules && feat.module.trim()) {
         addEdge(`module:${slugify(feat.module)}`, fid, 'module');
       }
+      if (feat.parentId && feat.parentId.trim()) {
+        addEdge(`feature:${slugify(feat.parentId)}`, fid, 'hierarchy');
+      }
       if (showWikis && feat.wikiSlug) {
         addEdge(fid, `wiki:${slugify(feat.wikiSlug)}`, 'docs');
       }
@@ -270,7 +273,9 @@ export function buildKnowledgeGraph(
       const dx = nodes[ti].x - nodes[si].x;
       const dy = nodes[ti].y - nodes[si].y;
       const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-      const delta = (dist - springLen) * springK;
+      const targetLen = edge.kind === 'hierarchy' ? 78 : springLen;
+      const k = edge.kind === 'hierarchy' ? 0.075 : springK;
+      const delta = (dist - targetLen) * k;
       const fx = (dx / dist) * delta;
       const fy = (dy / dist) * delta;
       dispX[si] += fx;

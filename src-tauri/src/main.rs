@@ -813,4 +813,29 @@ mod tests {
             "plugins.updater.endpoints must include flowmingo-releases latest.json"
         );
     }
+
+    #[test]
+    fn capabilities_include_window_control_permissions() {
+        let raw = include_str!("../capabilities/default.json");
+        let cap: Value = serde_json::from_str(raw).expect("valid capabilities/default.json");
+        let permissions = cap["permissions"]
+            .as_array()
+            .expect("permissions array")
+            .iter()
+            .filter_map(|p| p.as_str())
+            .collect::<Vec<_>>();
+
+        for required in [
+            "core:window:allow-minimize",
+            "core:window:allow-toggle-maximize",
+            "core:window:allow-close",
+            "core:window:allow-start-dragging",
+            "core:window:allow-is-maximized",
+        ] {
+            assert!(
+                permissions.contains(&required),
+                "capabilities/default.json must allow {required}"
+            );
+        }
+    }
 }
