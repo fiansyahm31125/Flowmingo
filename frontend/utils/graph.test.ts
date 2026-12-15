@@ -4,9 +4,14 @@ import {
   buildKnowledgeGraph,
   extractWikiLinks,
   getBacklinks,
+  getOutgoingWikiLinks,
   slugify,
 } from './graph';
-import { parseInlineTokens, parseMarkdownBlocks } from './markdown';
+import {
+  parseInlineTokens,
+  parseMarkdownBlocks,
+  toggleMarkdownCheckboxLine,
+} from './markdown';
 
 describe('graph & wiki markdown engine', () => {
   it('slugifies titles and extracts unique [[Wikilinks]] including aliases', () => {
@@ -46,24 +51,74 @@ describe('graph & wiki markdown engine', () => {
     }
   });
 
-  it('parses markdown headings, lists, and inline [[Wikilink]] tokens safely', () => {
+  it('parses markdown headings, lists, italic, links, tags, and inline [[Wikilink]] tokens safely', () => {
     const blocks = parseMarkdownBlocks('# Judul\n\n- [x] Tugas dengan [[Wiki Target]]\n- Biasa');
     expect(blocks[0]).toEqual({ type: 'heading', level: 1, text: 'Judul' });
     expect(blocks[1]).toEqual({
       type: 'list',
       ordered: false,
       items: [
-        { checked: true, text: 'Tugas dengan [[Wiki Target]]' },
+        { checked: true, text: 'Tugas dengan [[Wiki Target]]', lineIndex: 2 },
         { text: 'Biasa' },
       ],
     });
 
-    const inline = parseInlineTokens('Cek `kode` dan [[Wiki Target|Tautan]]');
+    const toggled = toggleMarkdownCheckboxLine('# Judul\n\n- [x] Tugas\n- [ ] Baru', 3);
+    expect(toggled).toContain('- [x] Baru');
+
+    const inline = parseInlineTokens(
+      'This is *vault*, [[create a link]], [Importer](obsidian://show-plugin?id=obsidian-importer), `kode` #catatan',
+    );
     expect(inline).toEqual([
-      { type: 'text', value: 'Cek ' },
+      { type: 'text', value: 'This is ' },
+      { type: 'italic', value: 'vault' },
+      { type: 'text', value: ', ' },
+      { type: 'wikilink', target: 'create a link', label: 'create a link' },
+      { type: 'text', value: ', ' },
+      {
+        type: 'link',
+        label: 'Importer',
+        url: 'obsidian://show-plugin?id=obsidian-importer',
+      },
+      { type: 'text', value: ', ' },
       { type: 'code', value: 'kode' },
-      { type: 'text', value: ' dan ' },
-      { type: 'wikilink', target: 'Wiki Target', label: 'Tautan' },
+      { type: 'text', value: ' ' },
+      { type: 'tag', tag: 'catatan' },
     ]);
+  });
+
+  it('creates unresolved ghost nodes in Graph and tracks outgoing links like Obsidian', () => {
+    const wikis = [
+      {
+        slug: 'welcome',
+        title: 'Welcome',
+        content: 'Make a note of something, [[create a link]]!',
+        tags: [],
+        source: 'user' as const,
+        updatedAt: '2026-12-15T00:00:00Z',
+      },
+    ];
+    const outgoing = getOutgoingWikiLinks(wikis[0].content, wikis);
+    expect(outgoing).toEqual([
+      {
+        target: 'create a link',
+        slug: 'create-a-link',
+        exists: false,
+        title: 'create a link',
+      },
+    ]);
+
+    const graph = buildKnowledgeGraph([], wikis, { showFeatures: false, showModules: false });
+    const ghost = graph.nodes.find((n) => n.id === 'wiki:create-a-link');
+    expect(ghost).toBeDefined();
+    expect(ghost?.unresolved).toBe(true);
+    expect(
+      graph.edges.some(
+        (e) =>
+          e.source === 'wiki:welcome' &&
+          e.target === 'wiki:create-a-link' &&
+          e.kind === 'wikilink',
+      ),
+    ).toBe(true);
   });
 });

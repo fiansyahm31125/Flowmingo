@@ -9,6 +9,7 @@ export interface GraphNode {
   label: string;
   status?: FeatureStatus;
   module?: string;
+  unresolved?: boolean;
   degree: number;
   x: number;
   y: number;
@@ -55,6 +56,32 @@ export function extractWikiLinks(markdown: string): string[] {
     }
   }
   return links;
+}
+
+export interface OutgoingWikiLink {
+  target: string;
+  slug: string;
+  exists: boolean;
+  title: string;
+}
+
+export function getOutgoingWikiLinks(
+  markdown: string,
+  wikis: WikiPage[],
+): OutgoingWikiLink[] {
+  const bySlug = new Map<string, WikiPage>();
+  for (const w of wikis) bySlug.set(w.slug, w);
+
+  return extractWikiLinks(markdown).map((target) => {
+    const slug = slugify(target);
+    const existing = bySlug.get(slug);
+    return {
+      target,
+      slug,
+      exists: Boolean(existing),
+      title: existing?.title ?? target,
+    };
+  });
 }
 
 export function getBacklinks(
@@ -206,7 +233,21 @@ export function buildKnowledgeGraph(
     for (const page of wikis) {
       const wid = `wiki:${page.slug}`;
       for (const target of extractWikiLinks(page.content)) {
-        addEdge(wid, `wiki:${slugify(target)}`, 'wikilink');
+        const targetSlug = slugify(target);
+        const targetId = `wiki:${targetSlug}`;
+        if (!nodeMap.has(targetId)) {
+          nodeMap.set(targetId, {
+            id: targetId,
+            rawId: targetSlug,
+            kind: 'wiki',
+            label: target,
+            unresolved: true,
+            degree: 0,
+            x: 0,
+            y: 0,
+          });
+        }
+        addEdge(wid, targetId, 'wikilink');
       }
     }
   }

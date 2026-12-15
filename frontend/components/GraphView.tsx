@@ -6,6 +6,7 @@ import {
   Clock3,
   Layers,
   Maximize2,
+  Plus,
   Search,
   ZoomIn,
   ZoomOut,
@@ -20,6 +21,7 @@ interface GraphViewProps {
   focusedNodeId: string | null;
   onSelectNodeId: (id: string | null) => void;
   onOpenWikiSlug: (slug: string) => void;
+  onCreateWikiFromLink?: (title: string) => void;
   onUpdateFeatureStatus: (id: string, status: FeatureStatus) => void;
   onOpenFeaturesTab: () => void;
 }
@@ -29,6 +31,9 @@ function getNodeColor(node: GraphNode): { fill: string; stroke: string; text: st
     return { fill: '#4C1D95', stroke: '#A78BFA', text: '#EDE9FE' };
   }
   if (node.kind === 'wiki') {
+    if (node.unresolved) {
+      return { fill: '#172036', stroke: '#94A3B8', text: '#CBD5E1' };
+    }
     return { fill: '#0C4A6E', stroke: '#38BDF8', text: '#E0F2FE' };
   }
   if (node.status === 'selesai') {
@@ -46,6 +51,7 @@ export function GraphView({
   focusedNodeId,
   onSelectNodeId,
   onOpenWikiSlug,
+  onCreateWikiFromLink,
   onUpdateFeatureStatus,
   onOpenFeaturesTab,
 }: GraphViewProps) {
@@ -403,6 +409,7 @@ export function GraphView({
                       fill={colors.fill}
                       stroke={colors.stroke}
                       strokeWidth={isSelected ? 2.6 : 1.8}
+                      strokeDasharray={node.unresolved ? '3 3' : undefined}
                     />
                     <text
                       y={radius + 14}
@@ -439,6 +446,10 @@ export function GraphView({
               Wiki
             </span>
             <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full border border-dashed border-[#94A3B8] bg-[#172036]" />
+              Wiki Baru
+            </span>
+            <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#A78BFA]" />
               Modul
             </span>
@@ -471,7 +482,9 @@ export function GraphView({
                   {selectedNode.kind === 'feature'
                     ? 'Fitur Proyek'
                     : selectedNode.kind === 'wiki'
-                      ? 'Halaman Wiki'
+                      ? selectedNode.unresolved
+                        ? 'Wiki Belum Dibuat'
+                        : 'Halaman Wiki'
                       : 'Modul Codebase'}
                 </span>
                 <h2 className="font-title text-title-md text-on-surface">
@@ -572,6 +585,24 @@ export function GraphView({
                     <BookOpen className="w-4 h-4" aria-hidden="true" />
                     <span>Buka Halaman di Wiki</span>
                   </button>
+                </div>
+              )}
+
+              {selectedNode.kind === 'wiki' && selectedNode.unresolved && !selectedWiki && (
+                <div className="flex flex-col gap-gutter-sm">
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    Tautan <code>[[{selectedNode.label}]]</code> sudah ditulis di catatan lain, tetapi halaman wikinya belum dibuat.
+                  </p>
+                  {onCreateWikiFromLink && (
+                    <button
+                      type="button"
+                      onClick={() => onCreateWikiFromLink(selectedNode.label)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                      <span>Buat Halaman Wiki Ini</span>
+                    </button>
+                  )}
                 </div>
               )}
 

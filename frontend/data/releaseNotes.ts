@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.7',
+    title: 'Wiki & Graph Autentik ala Obsidian (Auto-Buat Wikilink & Ghost Node)',
+    date: '2026-12-15',
+    summary:
+      'Meningkatkan Wiki & Knowledge Graph agar bekerja autentik seperti Obsidian: klik [[create a link]] langsung membuat wiki baru + backlink, autocomplete [[, riwayat navigasi, dan node ghost di Graph.',
+    items: [
+      {
+        category: 'new',
+        text: 'Dukungan penuh sintaks *italic*, **bold**, [label](url), #tag klik filter, checkbox interaktif, autocomplete [[ di editor, serta riwayat navigasi Kembali/Maju.',
+      },
+      {
+        category: 'new',
+        text: 'Tautan Keluar (Outgoing Links) di samping Backlinks serta tombol 1-klik buat halaman wiki baru dari [[wikilink]] yang belum ada.',
+      },
+      {
+        category: 'improved',
+        text: 'Knowledge Graph kini menampilkan node ghost (Wiki Belum Dibuat) bergaris putus-putus lengkap dengan tombol Buat Halaman Wiki Ini di Inspektor.',
+      },
+    ],
+  },
+  {
     version: '0.1.6',
     title: 'Deteksi Otomatis Google Desktop OAuth dari Environment Lokal',
     date: '2026-12-15',

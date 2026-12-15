@@ -659,6 +659,16 @@ export default function App({
               setSelectedWikiSlug(slug);
               setActiveTab('wiki');
             }}
+            onCreateWikiFromLink={(title) => {
+              const slug = handleUpsertWiki({
+                title,
+                content: `# ${title}\n\nCatatan baru dibuat dari tautan \`[[${title}]]\` pada Knowledge Graph.\n`,
+                tags: ['baru'],
+              });
+              setSelectedWikiSlug(slug);
+              setActiveTab('wiki');
+              announce(`Halaman wiki ${title} dibuat`);
+            }}
             onUpdateFeatureStatus={handleUpdateFeatureStatus}
             onOpenFeaturesTab={() => setActiveTab('features')}
           />
