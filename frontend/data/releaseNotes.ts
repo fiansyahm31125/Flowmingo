@@ -22,6 +22,19 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.6',
+    title: 'Deteksi Otomatis Google Desktop OAuth dari Environment Lokal',
+    date: '2026-12-15',
+    summary:
+      'Flowmingo kini otomatis membaca kredensial Google Desktop OAuth yang sudah terpasang di environment lokal (termasuk fallback POSTDOVE_GOOGLE_CLIENT_ID) agar login Google Drive langsung aktif 1-klik tanpa input manual.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Menambahkan fallback otomatis ke variabel environment Google Desktop OAuth lokal (POSTDOVE_GOOGLE_CLIENT_ID / POSTDOVE_GOOGLE_CLIENT_SECRET) saat FLOWMINGO_GOOGLE_CLIENT_ID belum diatur.',
+      },
+    ],
+  },
+  {
     version: '0.1.5',
     title: 'Perbaikan TopBar 1 Baris & Modal Konfigurasi Google OAuth',
     date: '2026-12-15',

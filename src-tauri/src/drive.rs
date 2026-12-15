@@ -228,6 +228,19 @@ fn resolve_oauth_config(app: &AppHandle) -> Option<(String, Option<String>, &'st
         }
     }
 
+    // Fallback: reuse Desktop OAuth env vars already configured on the machine (e.g. PostDove)
+    let fallback_id = std::env::var("POSTDOVE_GOOGLE_CLIENT_ID")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let fallback_secret = std::env::var("POSTDOVE_GOOGLE_CLIENT_SECRET")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if let Some(id) = fallback_id {
+        return Some((id, fallback_secret, "env"));
+    }
+
     None
 }
 
