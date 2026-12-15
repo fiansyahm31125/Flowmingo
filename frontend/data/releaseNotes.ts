@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.5',
+    title: 'Perbaikan TopBar 1 Baris & Modal Konfigurasi Google OAuth',
+    date: '2026-12-15',
+    summary:
+      'Merapikan TopBar desktop menjadi 1 baris tanpa membungkus serta memisahkan banner error OAuth dari konflik Drive lengkap dengan modal Atur Google OAuth di dalam aplikasi.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Memperbaiki banner error Google OAuth agar tidak lagi menampilkan tombol konflik Drive, serta menambahkan tombol Tutup dan Atur Google OAuth.',
+      },
+      {
+        category: 'new',
+        text: 'Menambahkan modal Atur Google Desktop OAuth langsung di dalam aplikasi dan pada Menu Akun.',
+      },
+      {
+        category: 'improved',
+        text: 'Merapikan layout TopBar menjadi 1 baris penuh pada jendela desktop sehingga tombol MCP, versi, dan akun sejajar rapi.',
+      },
+    ],
+  },
+  {
     version: '0.1.4',
     title: 'Login Google Drive & Sinkronisasi Workspace Privat',
     date: '2026-12-15',

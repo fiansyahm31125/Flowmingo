@@ -3,6 +3,7 @@ import {
   BookOpen,
   Cloud,
   CloudAlert,
+  KeyRound,
   Layers,
   LogOut,
   Network,
@@ -34,6 +35,7 @@ interface TopBarProps {
   accountBusy?: boolean;
   onSyncDriveNow?: () => void;
   onReconnectDrive?: () => void;
+  onConfigureOAuth?: () => void;
   onLogout?: () => void;
   onSelectTab: (tab: ActiveTab) => void;
 }
@@ -59,6 +61,7 @@ export function TopBar({
   accountBusy = false,
   onSyncDriveNow,
   onReconnectDrive,
+  onConfigureOAuth,
   onLogout,
   onSelectTab,
 }: TopBarProps) {
@@ -83,11 +86,11 @@ export function TopBar({
 
   return (
     <header className="w-full border-b border-outline bg-surface-container-low/95 shrink-0 select-none">
-      <div className="w-full max-w-7xl mx-auto px-gutter-lg sm:px-gutter-xl py-2.5 flex flex-wrap items-center justify-between gap-gutter-md">
+      <div className="w-full max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-gutter-sm">
         {/* Brand lockup with Flamingo icon replacing letter F */}
         <div
           aria-label="Flowmingo"
-          className="flex items-center gap-1.5 min-w-0 cursor-default"
+          className="flex items-center gap-1.5 min-w-0 shrink-0 cursor-default"
         >
           <div className="w-8 h-8 rounded bg-primary flex items-center justify-center text-on-primary shadow-[0_0_16px_-2px_rgba(249,115,22,0.5)] shrink-0">
             <FlamingoLogo className="w-[22px] h-[22px]" />
@@ -100,14 +103,14 @@ export function TopBar({
             >
               lowmingo
             </span>
-            <span className="hidden md:inline-block px-gutter-sm py-0.5 rounded-full bg-surface-container-high border border-outline-variant font-label text-label-sm text-on-surface-variant truncate max-w-[180px]">
+            <span className="hidden xl:inline-block px-gutter-sm py-0.5 rounded-full bg-surface-container-high border border-outline-variant font-label text-label-sm text-on-surface-variant truncate max-w-[160px]">
               {projectName}
             </span>
           </div>
         </div>
 
         {/* 4-Tab Navigation */}
-        <nav aria-label="Navigasi utama Flowmingo" className="order-3 sm:order-2 w-full sm:w-auto">
+        <nav aria-label="Navigasi utama Flowmingo" className="order-3 md:order-2 w-full md:w-auto min-w-0">
           <div
             role="tablist"
             className="flex items-center gap-1 rounded-full bg-surface-container border border-outline p-1 overflow-x-auto"
@@ -121,7 +124,7 @@ export function TopBar({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => onSelectTab(id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-label text-label-md whitespace-nowrap transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full font-label text-label-sm lg:text-label-md whitespace-nowrap transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     isSelected
                       ? 'bg-primary text-on-primary shadow-[0_0_12px_-3px_rgba(249,115,22,0.6)]'
                       : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
@@ -147,7 +150,7 @@ export function TopBar({
         </nav>
 
         {/* Status pills, Update button & Account Menu */}
-        <div className="order-2 sm:order-3 flex items-center gap-gutter-sm shrink-0">
+        <div className="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => onSelectTab('mcp')}
@@ -156,7 +159,7 @@ export function TopBar({
                 ? `Server MCP lokal aktif di ${mcpStatus.endpoint}`
                 : 'Klik untuk lihat panduan koneksi MCP'
             }
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded border border-outline bg-surface-container-high font-code text-label-sm text-on-surface-variant hover:border-primary/60 hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded border border-outline bg-surface-container-high font-code text-label-sm text-on-surface-variant hover:border-primary/60 hover:text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <span
               aria-hidden="true"
@@ -279,6 +282,21 @@ export function TopBar({
                             ? 'Hubungkan Ulang Google Drive'
                             : 'Hubungkan Google Drive'}
                         </span>
+                      </button>
+                    )}
+
+                    {onConfigureOAuth && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onConfigureOAuth();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-on-surface-variant shrink-0" aria-hidden="true" />
+                        <span>Atur Google OAuth</span>
                       </button>
                     )}
 

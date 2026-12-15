@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { AlertTriangle, RefreshCw, UploadCloud } from 'lucide-react';
+import { AlertTriangle, KeyRound, RefreshCw, UploadCloud, X } from 'lucide-react';
 import { FeaturesView } from './components/FeaturesView';
 import { FlamingoLogo } from './components/FlamingoLogo';
 import { GraphView } from './components/GraphView';
@@ -35,6 +35,7 @@ import {
   reconnectGoogleDrive,
   reloadFromGoogleDrive,
   saveDriveWorkspace,
+  saveGoogleOAuthConfig,
   signInWithGoogleDrive,
   signOutGoogleDrive,
 } from './utils/driveAuth';
@@ -78,6 +79,11 @@ export default function App({
   );
   const [driveError, setDriveError] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
+  const [oauthModalOpen, setOauthModalOpen] = useState(false);
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [oauthFormError, setOauthFormError] = useState('');
+  const [oauthSaving, setOauthSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('features');
   const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
@@ -227,10 +233,34 @@ export default function App({
         announce('Koneksi Google Drive diperbarui');
       }
     } catch (err) {
-      setDriveError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setDriveError(msg);
       setDriveSyncState('error');
+      if (desktop && msg.toLowerCase().includes('oauth')) {
+        setOauthFormError('');
+        setOauthModalOpen(true);
+      }
     } finally {
       setAccountBusy(false);
+    }
+  };
+
+  const handleSaveOAuthModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOauthSaving(true);
+    setOauthFormError('');
+    try {
+      await saveGoogleOAuthConfig(oauthClientId, oauthClientSecret);
+      setOauthClientSecret('');
+      setOauthModalOpen(false);
+      setDriveError('');
+      setDriveSyncState(authMode === 'drive' ? 'saved' : 'idle');
+      announce('Konfigurasi Google OAuth tersimpan');
+      await handleReconnectOrUpgradeDrive();
+    } catch (err) {
+      setOauthFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOauthSaving(false);
     }
   };
 
@@ -246,8 +276,13 @@ export default function App({
       setDriveSyncState('saved');
       announce('Workspace terbaru dimuat dari Google Drive');
     } catch (err) {
-      setDriveError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setDriveError(msg);
       setDriveSyncState('error');
+      if (desktop && msg.toLowerCase().includes('oauth')) {
+        setOauthFormError('');
+        setOauthModalOpen(true);
+      }
     } finally {
       setAccountBusy(false);
     }
@@ -518,6 +553,14 @@ export default function App({
         accountBusy={accountBusy}
         onSyncDriveNow={() => void performDriveSave(false)}
         onReconnectDrive={() => void handleReconnectOrUpgradeDrive()}
+        onConfigureOAuth={
+          desktop
+            ? () => {
+                setOauthFormError('');
+                setOauthModalOpen(true);
+              }
+            : undefined
+        }
         onLogout={onLogout ? () => void handleLogoutAction() : undefined}
         onSelectTab={setActiveTab}
       />
@@ -531,27 +574,59 @@ export default function App({
             <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-body-sm">
               <div className="flex items-center gap-2 text-error min-w-0">
                 <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{driveError}</span>
+                <span className="break-words">{driveError}</span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={accountBusy}
-                  onClick={() => void handleReloadFromDrive()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary cursor-pointer disabled:opacity-50"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Muat Ulang dari Drive</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={accountBusy}
-                  onClick={() => void performDriveSave(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-50"
-                >
-                  <UploadCloud className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Timpa ke Drive</span>
-                </button>
+                {driveSyncState === 'conflict' ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={accountBusy}
+                      onClick={() => void handleReloadFromDrive()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Muat Ulang dari Drive</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={accountBusy}
+                      onClick={() => void performDriveSave(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-50"
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Timpa ke Drive</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {desktop && driveError.toLowerCase().includes('oauth') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOauthFormError('');
+                          setOauthModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Atur Google OAuth</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Tutup pesan error"
+                      onClick={() => {
+                        setDriveError('');
+                        setDriveSyncState(authMode === 'drive' ? 'saved' : 'idle');
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface font-label text-label-sm cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Tutup</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -622,6 +697,100 @@ export default function App({
           />
         )}
       </main>
+
+      {oauthModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="inapp-oauth-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-gutter-lg"
+        >
+          <form
+            onSubmit={(e) => void handleSaveOAuthModal(e)}
+            className="w-full max-w-md rounded-lg bg-surface-container border border-outline-variant p-gutter-xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] flex flex-col gap-gutter-md"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2
+                  id="inapp-oauth-title"
+                  className="font-headline text-headline-md text-on-surface"
+                >
+                  Atur Google Desktop OAuth
+                </h2>
+                <p className="font-body text-body-sm text-on-surface-variant mt-0.5">
+                  Masukkan Client ID OAuth tipe <strong>Desktop app</strong> dari Google Cloud Console (bisa pakai Client ID yang sama dengan PostDove).
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup dialog OAuth"
+                onClick={() => setOauthModalOpen(false)}
+                className="p-1 rounded text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div>
+              <label
+                htmlFor="inapp-oauth-client-id"
+                className="block font-label text-label-sm text-on-surface-variant mb-1"
+              >
+                Google Client ID
+              </label>
+              <input
+                id="inapp-oauth-client-id"
+                type="text"
+                required
+                value={oauthClientId}
+                onChange={(e) => setOauthClientId(e.target.value)}
+                placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                className="w-full rounded bg-surface-container-low border border-outline px-3 py-2 font-code text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="inapp-oauth-client-secret"
+                className="block font-label text-label-sm text-on-surface-variant mb-1"
+              >
+                Client Secret (opsional)
+              </label>
+              <input
+                id="inapp-oauth-client-secret"
+                type="password"
+                value={oauthClientSecret}
+                onChange={(e) => setOauthClientSecret(e.target.value)}
+                placeholder="GOCSPX-..."
+                className="w-full rounded bg-surface-container-low border border-outline px-3 py-2 font-code text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              />
+            </div>
+
+            {oauthFormError && (
+              <p className="rounded px-3 py-2 bg-error/15 text-error border border-error/40 font-body text-body-sm">
+                {oauthFormError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setOauthModalOpen(false)}
+                className="px-3 py-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-sm cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={oauthSaving || !oauthClientId.trim()}
+                className="px-4 py-1.5 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-50"
+              >
+                {oauthSaving ? 'Menyimpan…' : 'Simpan & Hubungkan Drive'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {!externalUpdater && <UpdateDialog updater={updater} />}
 
