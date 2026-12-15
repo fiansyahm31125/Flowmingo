@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flowmingo — MCP Feature Hub, Knowledge Graph &amp; Wiki</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #131a2e;
+      --border: #25304f;
+      --text: #e8ecf4;
+      --muted: #9aa7c2;
+      --accent: #f97316;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 48px 24px 64px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 40px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 800;
+    }
+    nav a {
+      color: var(--muted);
+      text-decoration: none;
+      margin-left: 18px;
+      font-size: 0.95rem;
+    }
+    nav a:hover { color: var(--text); }
+    h1 {
+      font-size: 2.2rem;
+      line-height: 1.2;
+      margin: 0 0 16px;
+    }
+    .lead {
+      font-size: 1.1rem;
+      color: var(--muted);
+      margin: 0 0 28px;
+    }
+    .cta-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 40px;
+    }
+    .btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--surface);
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin-bottom: 40px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 1.05rem;
+      margin: 0 0 8px;
+      color: #fff;
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    footer a { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a class="brand" href="./">
+        <span class="badge">F</span>
+        <span>Flowmingo</span>
+      </a>
+      <nav>
+        <a href="https://github.com/fiansyahm31125/Flowmingo">GitHub</a>
+        <a href="https://github.com/fiansyahm31125/flowmingo-releases/releases">Releases</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms</a>
+      </nav>
+    </header>
+
+    <main>
+      <h1>Sync Codebase &amp; AI Coding Flow</h1>
+      <p class="lead">
+        Flowmingo is a desktop application built with Tauri v2, React, and TypeScript that combines an MCP Feature Hub, Obsidian-style Wiki with <code>[[Wikilinks]]</code>, Knowledge Graph, and optional Google Drive workspace synchronization.
+      </p>
+
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/fiansyahm31125/flowmingo-releases/releases/latest">Download Latest Release</a>
+        <a class="btn" href="https://github.com/fiansyahm31125/Flowmingo">View Source Code</a>
+      </div>
+
+      <section class="grid">
+        <div class="card">
+          <h2>Local MCP Feature Hub</h2>
+          <p>Connect AI coding assistants via HTTP MCP or stdio bridge to inspect project structure, track feature status, and update documentation.</p>
+        </div>
+        <div class="card">
+          <h2>Obsidian-Style Wiki &amp; Graph</h2>
+          <p>Write Markdown notes with bidirectional <code>[[Wikilink]]</code> references and visualize connections in an interactive Knowledge Graph.</p>
+        </div>
+        <div class="card">
+          <h2>Google Drive Workspace Sync</h2>
+          <p>Optionally sign in with Google OAuth to back up your Flowmingo workspace to your own Google Drive and share Wiki pages with collaborators.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>Flowmingo Desktop &copy; 2026</span>
+      <span>
+        <a href="./privacy.html">Privacy Policy</a> &middot;
+        <a href="./terms.html">Terms of Service</a> &middot;
+        <a href="mailto:fiansyahm31125@gmail.com">fiansyahm31125@gmail.com</a>
+      </span>
+    </footer>
+  </div>
+</body>
+</html>
