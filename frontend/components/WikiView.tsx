@@ -637,7 +637,7 @@ export function WikiView({
       {/* Left Sidebar: Wiki Vault Explorer */}
       <aside
         aria-label="Daftar halaman wiki"
-        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md max-h-[680px]"
+        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md h-[calc(100vh-140px)] min-h-[540px] max-h-[760px] overflow-hidden"
       >
         <div className="flex items-center justify-between gap-1">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -1140,7 +1140,7 @@ export function WikiView({
       {/* Main Editor & Preview */}
       <section
         aria-label="Editor dan pratinjau wiki"
-        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-md max-h-[680px]"
+        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-md h-[calc(100vh-140px)] min-h-[540px] max-h-[760px] overflow-hidden"
       >
         {!currentPage ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
@@ -1335,14 +1335,14 @@ export function WikiView({
 
             {/* Split / Edit / Preview Area */}
             <div
-              className={`grid gap-gutter-md flex-1 min-h-0 ${
+              className={`grid gap-gutter-md flex-1 min-h-0 overflow-hidden ${
                 editorMode === 'split'
                   ? 'grid-cols-1 md:grid-cols-2'
                   : 'grid-cols-1'
               }`}
             >
               {(editorMode === 'split' || editorMode === 'edit') && (
-                <div className="relative flex flex-col gap-1.5 min-h-[260px]">
+                <div className="relative flex flex-col gap-1.5 min-h-0 h-full overflow-hidden">
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="wiki-markdown-editor"
@@ -1450,13 +1450,13 @@ export function WikiView({
                         applyWikiSuggestion(suggestMatches[0].title, false);
                       }
                     }}
-                    className="flow-scroll flex-1 w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                    className="flow-scroll flex-1 min-h-0 w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
                   />
                 </div>
               )}
 
               {(editorMode === 'split' || editorMode === 'preview') && (
-                <div className="flow-scroll flex-1 overflow-y-auto rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3 min-h-[260px]">
+                <div className="flow-scroll flex-1 min-h-0 h-full overflow-y-auto rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3">
                   {blocks.map((block, idx) => {
                     if (block.type === 'heading') {
                       const cls =
@@ -1575,7 +1575,7 @@ export function WikiView({
             </div>
 
             {/* Obsidian Outgoing Links & Backlinks Footer */}
-            <div className="pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <div className="shrink-0 max-h-36 overflow-y-auto flow-scroll pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-sm text-on-surface-variant">
                   Tautan Keluar / Outgoing Links ({outgoingLinks.length})

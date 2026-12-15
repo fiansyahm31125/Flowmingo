@@ -14,6 +14,8 @@ export interface GraphNode {
   label: string;
   status?: FeatureStatus;
   module?: string;
+  folder?: string;
+  tags?: string[];
   unresolved?: boolean;
   degree: number;
   x: number;
@@ -124,13 +126,30 @@ export function getBacklinks(
   return matches;
 }
 
+export interface GraphForces {
+  centerForce: number;
+  repelForce: number;
+  linkForce: number;
+  linkDistance: number;
+}
+
+export const DEFAULT_GRAPH_FORCES: GraphForces = {
+  centerForce: 0.015,
+  repelForce: 6400,
+  linkForce: 0.045,
+  linkDistance: 132,
+};
+
 export interface GraphBuildOptions {
   showFeatures?: boolean;
   showWikis?: boolean;
   showModules?: boolean;
   showSkills?: boolean;
+  showOrphans?: boolean;
+  hideUnresolved?: boolean;
   skills?: SkillItem[];
   layout?: 'force' | 'radial';
+  forces?: Partial<GraphForces>;
   width?: number;
   height?: number;
 }
@@ -153,8 +172,14 @@ export function buildKnowledgeGraph(
   const showWikis = options.showWikis ?? true;
   const showModules = options.showModules ?? true;
   const showSkills = options.showSkills ?? true;
+  const showOrphans = options.showOrphans ?? true;
+  const hideUnresolved = options.hideUnresolved ?? false;
   const skills = options.skills ?? [];
   const layout = options.layout ?? 'force';
+  const forces: GraphForces = {
+    ...DEFAULT_GRAPH_FORCES,
+    ...(options.forces ?? {}),
+  };
   const width = options.width ?? 960;
   const height = options.height ?? 600;
 
@@ -215,6 +240,8 @@ export function buildKnowledgeGraph(
         rawId: page.slug,
         kind: 'wiki',
         label: page.title,
+        folder: page.folder,
+        tags: page.tags,
         degree: 0,
         x: 0,
         y: 0,
@@ -247,6 +274,7 @@ export function buildKnowledgeGraph(
         const targetSlug = slugify(target);
         const targetId = `wiki:${targetSlug}`;
         if (!nodeMap.has(targetId)) {
+          if (hideUnresolved) continue;
           nodeMap.set(targetId, {
             id: targetId,
             rawId: targetSlug,
@@ -286,12 +314,16 @@ export function buildKnowledgeGraph(
     }
   }
 
-  const nodes = [...nodeMap.values()];
+  let nodes = [...nodeMap.values()];
   for (const edge of rawEdges) {
     const src = nodeMap.get(edge.source);
     const dst = nodeMap.get(edge.target);
     if (src) src.degree += 1;
     if (dst) dst.degree += 1;
+  }
+
+  if (!showOrphans) {
+    nodes = nodes.filter((n) => n.degree > 0);
   }
 
   // Deterministic initial circle placement grouped by kind
@@ -326,12 +358,12 @@ export function buildKnowledgeGraph(
     return { nodes, edges: rawEdges };
   }
 
-  // Deterministic force-directed relaxation with anti-overlap collision separation
-  const repulsion = 6400;
-  const springLen = 132;
-  const springK = 0.042;
-  const centerPull = 0.012;
-  const minSeparation = 72;
+  // Deterministic force-directed relaxation with configurable Obsidian-style Forces
+  const repulsion = forces.repelForce;
+  const springLen = forces.linkDistance;
+  const springK = forces.linkForce;
+  const centerPull = forces.centerForce;
+  const minSeparation = Math.max(48, Math.round(springLen * 0.54));
   const iterations = 115;
 
   const indexById = new Map<string, number>();

@@ -4,10 +4,17 @@ import {
   CheckCircle2,
   Circle,
   Clock3,
+  Compass,
   Layers,
   Maximize2,
+  Play,
   Plus,
+  RotateCcw,
   Search,
+  Settings2,
+  Square,
+  Trash2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -18,7 +25,12 @@ import type {
   WikiPage,
 } from '../types/flowmingo';
 import { nextFeatureStatus } from '../utils/flowmingo';
-import { buildKnowledgeGraph, type GraphNode } from '../utils/graph';
+import {
+  buildKnowledgeGraph,
+  DEFAULT_GRAPH_FORCES,
+  type GraphForces,
+  type GraphNode,
+} from '../utils/graph';
 
 interface GraphViewProps {
   features: FeatureItem[];
@@ -32,7 +44,60 @@ interface GraphViewProps {
   onOpenFeaturesTab: () => void;
 }
 
-function getNodeColor(node: GraphNode): { fill: string; stroke: string; text: string } {
+interface GraphGroupRule {
+  id: string;
+  query: string;
+  color: string;
+}
+
+const GROUP_PALETTE = [
+  '#F97316',
+  '#38BDF8',
+  '#22C55E',
+  '#A78BFA',
+  '#FB7185',
+  '#F59E0B',
+  '#14B8A6',
+];
+
+function nodeMatchesGroupQuery(node: GraphNode, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return false;
+  if (q.startsWith('tag:')) {
+    const tag = q.slice(4).replace(/^#/, '').trim();
+    return Boolean(tag && node.tags?.some((t) => t.toLowerCase().includes(tag)));
+  }
+  if (q.startsWith('#')) {
+    const tag = q.slice(1).trim();
+    return Boolean(tag && node.tags?.some((t) => t.toLowerCase().includes(tag)));
+  }
+  if (q.startsWith('folder:') || q.startsWith('path:')) {
+    const pathPart = q.replace(/^(folder:|path:)/, '').trim().replace(/^\/+|\/+$/g, '');
+    return Boolean(
+      pathPart && (node.folder ?? '').toLowerCase().includes(pathPart),
+    );
+  }
+  if (q.startsWith('module:')) {
+    const mod = q.slice(7).trim();
+    return Boolean(mod && (node.module ?? '').toLowerCase().includes(mod));
+  }
+  return (
+    node.label.toLowerCase().includes(q) ||
+    (node.folder ?? '').toLowerCase().includes(q) ||
+    (node.module ?? '').toLowerCase().includes(q) ||
+    Boolean(node.tags?.some((t) => t.toLowerCase().includes(q)))
+  );
+}
+
+function getNodeColor(
+  node: GraphNode,
+  groups: GraphGroupRule[] = [],
+): { fill: string; stroke: string; text: string } {
+  for (const g of groups) {
+    if (nodeMatchesGroupQuery(node, g.query)) {
+      return { fill: `${g.color}33`, stroke: g.color, text: '#EFF0FF' };
+    }
+  }
   if (node.kind === 'module') {
     return { fill: '#4C1D95', stroke: '#A78BFA', text: '#EDE9FE' };
   }
@@ -69,8 +134,25 @@ export function GraphView({
   const [showWikis, setShowWikis] = useState(true);
   const [showModules, setShowModules] = useState(true);
   const [showSkills, setShowSkills] = useState(true);
+  const [showOrphans, setShowOrphans] = useState(true);
+  const [hideUnresolved, setHideUnresolved] = useState(false);
+  const [showArrows, setShowArrows] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const [localGraphOnly, setLocalGraphOnly] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'force' | 'radial'>('force');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [nodeScale, setNodeScale] = useState(1);
+  const [linkThickness, setLinkThickness] = useState(1.25);
+  const [textFadeThreshold, setTextFadeThreshold] = useState(0.65);
+  const [forces, setForces] = useState<GraphForces>(DEFAULT_GRAPH_FORCES);
+  const [groups, setGroups] = useState<GraphGroupRule[]>([]);
+  const [newGroupQuery, setNewGroupQuery] = useState('');
+  const [newGroupColor, setNewGroupColor] = useState(GROUP_PALETTE[0]);
+
+  const [animating, setAnimating] = useState(false);
+  const [animCount, setAnimCount] = useState<number | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -94,13 +176,52 @@ export function GraphView({
         showWikis,
         showModules,
         showSkills,
+        showOrphans,
+        hideUnresolved,
         skills,
         layout: layoutMode,
+        forces,
         width: 960,
         height: 600,
       }),
-    [features, wikis, skills, showFeatures, showWikis, showModules, showSkills, layoutMode],
+    [
+      features,
+      wikis,
+      skills,
+      showFeatures,
+      showWikis,
+      showModules,
+      showSkills,
+      showOrphans,
+      hideUnresolved,
+      layoutMode,
+      forces,
+    ],
   );
+
+  useEffect(() => {
+    if (!animating) {
+      setAnimCount(null);
+      return;
+    }
+    const total = graph.nodes.length;
+    if (total === 0) {
+      setAnimating(false);
+      return;
+    }
+    setAnimCount(1);
+    const timer = window.setInterval(() => {
+      setAnimCount((prev) => {
+        const next = (prev ?? 0) + 1;
+        if (next >= total) {
+          setAnimating(false);
+          return null;
+        }
+        return next;
+      });
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [animating, graph.nodes.length]);
 
   // Clear overrides when graph node set changes drastically
   useEffect(() => {
@@ -141,6 +262,35 @@ export function GraphView({
     }
     return set;
   }, [activeHighlightId, graph.edges]);
+
+  const visibleNodeSet = useMemo(() => {
+    let nodesList = positionedNodes;
+    if (animCount !== null) {
+      nodesList = nodesList.slice(0, animCount);
+    }
+    if (localGraphOnly && focusedNodeId) {
+      const hop1 = new Set<string>([focusedNodeId]);
+      for (const edge of graph.edges) {
+        if (edge.source === focusedNodeId) hop1.add(edge.target);
+        if (edge.target === focusedNodeId) hop1.add(edge.source);
+      }
+      nodesList = nodesList.filter((n) => hop1.has(n.id));
+    }
+    return new Set(nodesList.map((n) => n.id));
+  }, [positionedNodes, animCount, localGraphOnly, focusedNodeId, graph.edges]);
+
+  const renderedNodes = useMemo(
+    () => positionedNodes.filter((n) => visibleNodeSet.has(n.id)),
+    [positionedNodes, visibleNodeSet],
+  );
+
+  const renderedEdges = useMemo(
+    () =>
+      graph.edges.filter(
+        (e) => visibleNodeSet.has(e.source) && visibleNodeSet.has(e.target),
+      ),
+    [graph.edges, visibleNodeSet],
+  );
 
   const selectedNode = focusedNodeId ? nodeMap.get(focusedNodeId) ?? null : null;
   const selectedFeature =
@@ -293,6 +443,52 @@ export function GraphView({
             >
               Label
             </button>
+            {focusedNodeId && (
+              <button
+                type="button"
+                aria-pressed={localGraphOnly}
+                onClick={() => setLocalGraphOnly((v) => !v)}
+                title="Local Graph: hanya tampilkan node terpilih & tetangga terdekat"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                  localGraphOnly
+                    ? 'bg-primary text-on-primary'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Compass className="w-3 h-3" aria-hidden="true" />
+                <span>Local</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAnimating((a) => !a)}
+              title="Animate: putar simulasi pertumbuhan graph secara bertahap"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                animating
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {animating ? (
+                <Square className="w-3 h-3" aria-hidden="true" />
+              ) : (
+                <Play className="w-3 h-3" aria-hidden="true" />
+              )}
+              <span>{animating ? 'Stop' : 'Animate'}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={settingsOpen}
+              onClick={() => setSettingsOpen((o) => !o)}
+              title="Pengaturan Graph ala Obsidian (Groups, Display, Forces)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                settingsOpen
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
           </div>
 
           <div className="flex items-center gap-1 border border-outline rounded-md bg-surface-container-low p-0.5">
@@ -401,7 +597,7 @@ export function GraphView({
 
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
               {/* Curved Quadratic Bézier Edges */}
-              {graph.edges.map((edge) => {
+              {renderedEdges.map((edge) => {
                 const src = nodeMap.get(edge.source);
                 const dst = nodeMap.get(edge.target);
                 if (!src || !dst) return null;
@@ -435,36 +631,39 @@ export function GraphView({
                     fill="none"
                     stroke={strokeColor}
                     strokeWidth={
-                      edge.kind === 'hierarchy'
+                      (edge.kind === 'hierarchy'
                         ? isLit && activeHighlightId
-                          ? 2.6
-                          : 1.75
+                          ? 2.2
+                          : 1.5
                         : isLit && activeHighlightId
-                          ? 2.1
-                          : 1.25
+                          ? 1.8
+                          : 1.05) * linkThickness
                     }
                     strokeDasharray={edge.kind === 'related' ? '5 4' : undefined}
                     markerEnd={
-                      edge.kind === 'hierarchy'
-                        ? 'url(#arrow-hierarchy)'
-                        : edge.kind === 'wikilink'
-                          ? 'url(#arrow-wikilink)'
-                          : undefined
+                      !showArrows
+                        ? undefined
+                        : edge.kind === 'hierarchy'
+                          ? 'url(#arrow-hierarchy)'
+                          : edge.kind === 'wikilink'
+                            ? 'url(#arrow-wikilink)'
+                            : undefined
                     }
-                    strokeOpacity={isLit ? (activeHighlightId ? 0.92 : 0.58) : 0.1}
+                    strokeOpacity={isLit ? (activeHighlightId ? 0.92 : 0.56) : 0.08}
                   />
                 );
               })}
 
-              {/* Nodes */}
-              {positionedNodes.map((node) => {
-                const colors = getNodeColor(node);
-                const radius =
+              {/* Nodes (Obsidian Visual Map style) */}
+              {renderedNodes.map((node) => {
+                const colors = getNodeColor(node, groups);
+                const baseR =
                   node.kind === 'module'
-                    ? 16
+                    ? 14
                     : node.kind === 'skill'
-                      ? 12
-                      : 10 + Math.min(8, node.degree * 1.4);
+                      ? 11
+                      : 7.5 + Math.min(9, node.degree * 1.35);
+                const radius = baseR * nodeScale;
                 const isSelected = focusedNodeId === node.id;
                 const isHovered = hoveredId === node.id;
                 const matchesSearch = !needle || node.label.toLowerCase().includes(needle);
@@ -473,6 +672,10 @@ export function GraphView({
                 const shortLabel =
                   node.label.length > 22 ? `${node.label.slice(0, 20)}…` : node.label;
                 const pillWidth = Math.max(46, shortLabel.length * 6.3 + 12);
+                const labelVisible =
+                  isSelected ||
+                  isHovered ||
+                  (showLabels && zoom >= textFadeThreshold);
 
                 return (
                   <g
@@ -544,7 +747,7 @@ export function GraphView({
                         {node.degree}
                       </text>
                     )}
-                    {(showLabels || isSelected || isHovered) && (
+                    {labelVisible && (
                       <g transform={`translate(0, ${radius + 14})`} style={{ pointerEvents: 'none' }}>
                         <rect
                           x={-pillWidth / 2}
@@ -573,6 +776,252 @@ export function GraphView({
               })}
             </g>
           </svg>
+
+          {/* Obsidian-style Graph Settings Overlay (Filters, Groups, Display, Forces) */}
+          {settingsOpen && (
+            <div
+              aria-label="Pengaturan Obsidian Graph"
+              className="flow-scroll absolute top-3 right-3 w-72 max-h-[480px] overflow-y-auto rounded-lg bg-surface-container/95 backdrop-blur border border-outline-variant p-3 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.75)] flex flex-col gap-3 z-20 text-body-sm"
+            >
+              <div className="flex items-center justify-between border-b border-outline pb-1.5">
+                <span className="font-title text-title-sm text-on-surface">
+                  Pengaturan Visual Map
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                  aria-label="Tutup pengaturan graph"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Filters */}
+              <div className="flex flex-col gap-1.5">
+                <span className="font-code text-[10px] uppercase tracking-wider text-on-surface-variant">
+                  Filters
+                </span>
+                <label className="flex items-center justify-between text-[12px] text-on-surface cursor-pointer">
+                  <span>Tampilkan Orphan (0 koneksi)</span>
+                  <input
+                    type="checkbox"
+                    checked={showOrphans}
+                    onChange={(e) => setShowOrphans(e.target.checked)}
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex items-center justify-between text-[12px] text-on-surface cursor-pointer">
+                  <span>Hanya File yang Sudah Ada</span>
+                  <input
+                    type="checkbox"
+                    checked={hideUnresolved}
+                    onChange={(e) => setHideUnresolved(e.target.checked)}
+                    className="accent-primary"
+                  />
+                </label>
+              </div>
+
+              {/* Groups (Color Coding) */}
+              <div className="flex flex-col gap-1.5 border-t border-outline pt-2">
+                <span className="font-code text-[10px] uppercase tracking-wider text-on-surface-variant">
+                  Groups (Pewarnaan Tag / Folder)
+                </span>
+                {groups.map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex items-center gap-1.5 rounded bg-surface-container-low border border-outline px-2 py-1"
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: g.color }}
+                    />
+                    <span className="flex-1 font-code text-[11px] text-on-surface truncate">
+                      {g.query}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGroups((prev) => prev.filter((item) => item.id !== g.id))
+                      }
+                      className="text-on-surface-variant hover:text-error cursor-pointer"
+                      aria-label={`Hapus grup ${g.query}`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const clean = newGroupQuery.trim();
+                    if (!clean) return;
+                    setGroups((prev) => [
+                      ...prev,
+                      {
+                        id: `grp-${Date.now().toString(36)}`,
+                        query: clean,
+                        color: newGroupColor,
+                      },
+                    ]);
+                    setNewGroupQuery('');
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="color"
+                    value={newGroupColor}
+                    onChange={(e) => setNewGroupColor(e.target.value)}
+                    aria-label="Warna grup"
+                    className="w-6 h-6 rounded border border-outline bg-transparent cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={newGroupQuery}
+                    onChange={(e) => setNewGroupQuery(e.target.value)}
+                    placeholder="tag:#api atau folder:Insomnia"
+                    className="flex-1 min-w-0 rounded bg-surface-container-low border border-outline px-2 py-1 font-code text-[11px] text-on-surface"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newGroupQuery.trim()}
+                    aria-label="Tambah grup warna"
+                    className="p-1 rounded bg-primary text-on-primary cursor-pointer disabled:opacity-45"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </div>
+
+              {/* Display */}
+              <div className="flex flex-col gap-1.5 border-t border-outline pt-2">
+                <span className="font-code text-[10px] uppercase tracking-wider text-on-surface-variant">
+                  Display
+                </span>
+                <label className="flex items-center justify-between text-[12px] text-on-surface cursor-pointer">
+                  <span>Tampilkan Panah (Arrows)</span>
+                  <input
+                    type="checkbox"
+                    checked={showArrows}
+                    onChange={(e) => setShowArrows(e.target.checked)}
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Ukuran Node ({nodeScale.toFixed(1)}x)</span>
+                  <input
+                    type="range"
+                    min="0.6"
+                    max="1.8"
+                    step="0.1"
+                    value={nodeScale}
+                    onChange={(e) => setNodeScale(Number(e.target.value))}
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Ketebalan Garis ({linkThickness.toFixed(1)}x)</span>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="2.5"
+                    step="0.1"
+                    value={linkThickness}
+                    onChange={(e) => setLinkThickness(Number(e.target.value))}
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Text Fade Threshold ({Math.round(textFadeThreshold * 100)}%)</span>
+                  <input
+                    type="range"
+                    min="0.4"
+                    max="1.4"
+                    step="0.05"
+                    value={textFadeThreshold}
+                    onChange={(e) => setTextFadeThreshold(Number(e.target.value))}
+                    className="accent-primary"
+                  />
+                </label>
+              </div>
+
+              {/* Forces */}
+              <div className="flex flex-col gap-1.5 border-t border-outline pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-code text-[10px] uppercase tracking-wider text-on-surface-variant">
+                    Forces (Fisika Node)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForces(DEFAULT_GRAPH_FORCES);
+                      setNodeOverrides({});
+                    }}
+                    className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Center Force ({forces.centerForce.toFixed(3)})</span>
+                  <input
+                    type="range"
+                    min="0.004"
+                    max="0.06"
+                    step="0.002"
+                    value={forces.centerForce}
+                    onChange={(e) =>
+                      setForces((f) => ({ ...f, centerForce: Number(e.target.value) }))
+                    }
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Repel Force ({forces.repelForce})</span>
+                  <input
+                    type="range"
+                    min="1800"
+                    max="12000"
+                    step="200"
+                    value={forces.repelForce}
+                    onChange={(e) =>
+                      setForces((f) => ({ ...f, repelForce: Number(e.target.value) }))
+                    }
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Link Force ({forces.linkForce.toFixed(3)})</span>
+                  <input
+                    type="range"
+                    min="0.01"
+                    max="0.12"
+                    step="0.005"
+                    value={forces.linkForce}
+                    onChange={(e) =>
+                      setForces((f) => ({ ...f, linkForce: Number(e.target.value) }))
+                    }
+                    className="accent-primary"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-on-surface-variant">
+                  <span>Link Distance ({forces.linkDistance}px)</span>
+                  <input
+                    type="range"
+                    min="60"
+                    max="220"
+                    step="4"
+                    value={forces.linkDistance}
+                    onChange={(e) =>
+                      setForces((f) => ({ ...f, linkDistance: Number(e.target.value) }))
+                    }
+                    className="accent-primary"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
 
           {/* Legend */}
           <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-md bg-surface-container/90 border border-outline px-3 py-1.5 font-label text-[11px] text-on-surface-variant">

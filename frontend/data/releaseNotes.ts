@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.12',
+    title: 'Perbaikan Overflow Split Wiki & Obsidian Visual Map Graph (Groups, Forces, Animate, Local)',
+    date: '2026-12-15',
+    summary:
+      'Memperbaiki tumpang tindih antara panel Editor/Preview Markdown dengan Tautan Balik/Keluar di Wiki, serta menghadirkan kontrol Visual Map lengkap ala Obsidian di Graph View.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Perbaikan layout Split/Preview di Vault Wiki agar tinggi editor & preview tidak meluap menabrak bagian Tautan Keluar dan Tautan Balik (Backlinks).',
+      },
+      {
+        category: 'new',
+        text: 'Pengaturan Visual Map Graph ala Obsidian: panel Groups (pewarnaan node berdasarkan tag:#... atau folder:...), Filters (Orphan & Existing-only), Display (Arrows toggle, Ukuran Node, Ketebalan Garis, Text Fade Threshold), serta Forces sliders (Center, Repel, Link Force, Link Distance).',
+      },
+      {
+        category: 'new',
+        text: 'Mode Local Graph (isolasi node terpilih & tetangganya) dan tombol Animate (simulasi pertumbuhan graph bertahap).',
+      },
+    ],
+  },
+  {
     version: '0.1.11',
     title: 'Pointer Drag & Drop Wiki Se-Smooth PostDove (Portal Ghost & Auto-Scroll)',
     date: '2026-12-15',
