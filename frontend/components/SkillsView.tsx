@@ -183,11 +183,11 @@ export function SkillsView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-[560px]">
+    <div className="w-full max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-0 h-full overflow-hidden">
       {/* Left Sidebar: Skill Catalog */}
       <aside
         aria-label="Katalog Skill AI"
-        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md max-h-[680px]"
+        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
       >
         <div className="flex items-center justify-between gap-2">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -452,7 +452,7 @@ export function SkillsView({
       {/* Main Skill Editor & SKILL.md Exporter */}
       <section
         aria-label="Editor SKILL.md"
-        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-md max-h-[680px]"
+        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
       >
         {!currentSkill ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
@@ -566,7 +566,7 @@ export function SkillsView({
                 {rawSkillMd}
               </pre>
             ) : (
-              <div className="flex-1 flex flex-col gap-gutter-sm min-h-0 overflow-y-auto flow-scroll pr-1">
+              <div className="flex-1 flex flex-col gap-gutter-sm min-h-0 overflow-hidden">
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-sm">
                   <div className="sm:col-span-3">
                     <label
@@ -678,7 +678,7 @@ export function SkillsView({
                   </div>
                 </div>
 
-                <div className="flex-1 flex flex-col gap-1 min-h-[220px]">
+                <div className="flex-1 flex flex-col gap-1 min-h-0">
                   <label
                     htmlFor="skill-instructions-input"
                     className="font-label text-label-sm text-on-surface-variant"

@@ -1241,7 +1241,13 @@ export default function App({
           </div>
         )}
 
-      <main className="flex-1 min-h-0 overflow-y-auto flow-scroll px-gutter-lg sm:px-gutter-xl py-gutter-lg flex flex-col">
+      <main
+        className={`flex-1 min-h-0 px-gutter-lg sm:px-gutter-xl py-gutter-md flex flex-col ${
+          activeTab === 'graph' || activeTab === 'wiki' || activeTab === 'skills'
+            ? 'overflow-hidden'
+            : 'overflow-y-auto flow-scroll'
+        }`}
+      >
         {activeTab === 'features' && (
           <FeaturesView
             projectName={state.projectName}

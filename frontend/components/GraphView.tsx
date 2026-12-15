@@ -130,10 +130,6 @@ export function GraphView({
   onUpdateFeatureStatus,
   onOpenFeaturesTab,
 }: GraphViewProps) {
-  const [showFeatures, setShowFeatures] = useState(true);
-  const [showWikis, setShowWikis] = useState(true);
-  const [showModules, setShowModules] = useState(true);
-  const [showSkills, setShowSkills] = useState(true);
   const [showOrphans, setShowOrphans] = useState(true);
   const [hideUnresolved, setHideUnresolved] = useState(false);
   const [showArrows, setShowArrows] = useState(true);
@@ -172,10 +168,10 @@ export function GraphView({
   const graph = useMemo(
     () =>
       buildKnowledgeGraph(features, wikis, {
-        showFeatures,
-        showWikis,
-        showModules,
-        showSkills,
+        showFeatures: false,
+        showWikis: true,
+        showModules: false,
+        showSkills: false,
         showOrphans,
         hideUnresolved,
         skills,
@@ -188,10 +184,6 @@ export function GraphView({
       features,
       wikis,
       skills,
-      showFeatures,
-      showWikis,
-      showModules,
-      showSkills,
       showOrphans,
       hideUnresolved,
       layoutMode,
@@ -336,69 +328,19 @@ export function GraphView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto flex flex-col gap-gutter-md flex-1">
+    <div className="w-full max-w-7xl mx-auto flex flex-col gap-gutter-md flex-1 min-h-0 h-full overflow-hidden">
       {/* Toolbar */}
-      <div className="rounded-lg bg-surface-container border border-outline px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+      <div className="shrink-0 rounded-lg bg-surface-container border border-outline px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
         <div>
           <h1 className="font-headline text-headline-md text-on-surface">
-            Obsidian Knowledge Graph
+            Obsidian Wiki Graph
           </h1>
           <p className="font-body text-body-sm text-on-surface-variant">
-            {positionedNodes.length} node · {graph.edges.length} koneksi. Seret node untuk merapikan atau klik node untuk melihat detail.
+            {positionedNodes.length} halaman wiki · {graph.edges.length} tautan <code>[[Wikilink]]</code>. Seret node untuk merapikan atau klik untuk melihat detail.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-gutter-sm">
-          <div className="flex items-center gap-1" role="group" aria-label="Filter tipe node">
-            <button
-              type="button"
-              aria-pressed={showFeatures}
-              onClick={() => setShowFeatures((v) => !v)}
-              className={`px-2.5 py-1 rounded-full border font-label text-label-sm cursor-pointer ${
-                showFeatures
-                  ? 'bg-success-container text-on-success-container border-success/40'
-                  : 'bg-surface-container-low text-on-surface-variant border-outline'
-              }`}
-            >
-              Fitur
-            </button>
-            <button
-              type="button"
-              aria-pressed={showWikis}
-              onClick={() => setShowWikis((v) => !v)}
-              className={`px-2.5 py-1 rounded-full border font-label text-label-sm cursor-pointer ${
-                showWikis
-                  ? 'bg-[#0C4A6E] text-[#E0F2FE] border-[#38BDF8]/50'
-                  : 'bg-surface-container-low text-on-surface-variant border-outline'
-              }`}
-            >
-              Wiki
-            </button>
-            <button
-              type="button"
-              aria-pressed={showModules}
-              onClick={() => setShowModules((v) => !v)}
-              className={`px-2.5 py-1 rounded-full border font-label text-label-sm cursor-pointer ${
-                showModules
-                  ? 'bg-[#4C1D95] text-[#EDE9FE] border-[#A78BFA]/50'
-                  : 'bg-surface-container-low text-on-surface-variant border-outline'
-              }`}
-            >
-              Modul
-            </button>
-            <button
-              type="button"
-              aria-pressed={showSkills}
-              onClick={() => setShowSkills((v) => !v)}
-              className={`px-2.5 py-1 rounded-full border font-label text-label-sm cursor-pointer ${
-                showSkills
-                  ? 'bg-[#78350F] text-[#FEF3C7] border-[#F59E0B]/50'
-                  : 'bg-surface-container-low text-on-surface-variant border-outline'
-              }`}
-            >
-              Skill
-            </button>
-          </div>
 
           <div className="relative">
             <label htmlFor="graph-search" className="sr-only-live">
@@ -526,12 +468,12 @@ export function GraphView({
       </div>
 
       {/* Canvas + Inspector */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-[520px]">
-        <div className="lg:col-span-9 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden min-h-[520px]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-0 overflow-hidden">
+        <div className="lg:col-span-9 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden h-full min-h-0">
           <svg
             role="img"
-            aria-label="Peta graf hubungan fitur, modul, dan wiki"
-            className="w-full h-full min-h-[540px] cursor-grab active:cursor-grabbing select-none"
+            aria-label="Peta graf hubungan antar halaman wiki"
+            className="w-full h-full cursor-grab active:cursor-grabbing select-none"
             viewBox="0 0 960 600"
             onWheel={(e) => {
               e.preventDefault();
@@ -1026,36 +968,16 @@ export function GraphView({
           {/* Legend */}
           <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-md bg-surface-container/90 border border-outline px-3 py-1.5 font-label text-[11px] text-on-surface-variant">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-success" />
-              Selesai
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-primary" />
-              Proses
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#64748B]" />
-              Belum
-            </span>
-            <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8]" />
-              Wiki
+              Halaman Wiki
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full border border-dashed border-[#94A3B8] bg-[#172036]" />
-              Wiki Baru
+              Wiki Baru ([[link]])
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#A78BFA]" />
-              Modul
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
-              Skill
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-[#FB923C]" />
-              Root → Sub-fitur
+              <span className="w-3 h-0.5 bg-[#38BDF8]" />
+              Tautan Wikilink
             </span>
           </div>
         </div>
@@ -1063,7 +985,7 @@ export function GraphView({
         {/* Right Inspector */}
         <aside
           aria-label="Inspektor node graph"
-          className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md"
+          className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md h-full min-h-0 overflow-y-auto flow-scroll"
         >
           {!selectedNode ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-gutter-md gap-2">

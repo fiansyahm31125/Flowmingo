@@ -633,11 +633,11 @@ export function WikiView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-[560px]">
+    <div className="w-full max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-0 h-full overflow-hidden">
       {/* Left Sidebar: Wiki Vault Explorer */}
       <aside
         aria-label="Daftar halaman wiki"
-        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md h-[calc(100vh-140px)] min-h-[540px] max-h-[760px] overflow-hidden"
+        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
       >
         <div className="flex items-center justify-between gap-1">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -1140,7 +1140,7 @@ export function WikiView({
       {/* Main Editor & Preview */}
       <section
         aria-label="Editor dan pratinjau wiki"
-        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-md h-[calc(100vh-140px)] min-h-[540px] max-h-[760px] overflow-hidden"
+        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
       >
         {!currentPage ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
@@ -1575,7 +1575,7 @@ export function WikiView({
             </div>
 
             {/* Obsidian Outgoing Links & Backlinks Footer */}
-            <div className="shrink-0 max-h-36 overflow-y-auto flow-scroll pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <div className="shrink-0 max-h-24 overflow-y-auto flow-scroll pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-sm text-on-surface-variant">
                   Tautan Keluar / Outgoing Links ({outgoingLinks.length})

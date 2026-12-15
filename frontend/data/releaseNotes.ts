@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.15',
+    title: 'Tata Letak Tanpa Scroll Ganda & Graph Fokus Wiki Saja',
+    date: '2026-12-15',
+    summary:
+      'Menghilangkan scroll ganda/berlapis di seluruh tampilan Flowmingo agar pas penuh terhadap tinggi jendela, serta menyederhanakan Obsidian Graph agar fokus menampilkan halaman Wiki dan tautan [[Wikilink]] saja.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Layout Wiki, Graph, dan Skill Hub kini memakai tinggi penuh viewport tanpa scroll luar ganda (hanya area yang membutuhkan scroll yang menggulung dengan rapi).',
+      },
+      {
+        category: 'improved',
+        text: 'Obsidian Graph kini fokus hanya menampilkan node Wiki, Wiki Baru ([[link]]), dan tautan antar-Wiki tanpa noise Modul, Skill, atau Fitur.',
+      },
+    ],
+  },
+  {
     version: '0.1.14',
     title: 'Header Titlebar (Minimize, Maximize, Exit) & TopBar Tetap Fixed Saat Scroll',
     date: '2026-12-15',
