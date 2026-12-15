@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod drive;
 mod mcp;
 
 use mcp::{McpServerStatus, McpSharedState};
@@ -604,6 +605,8 @@ fn read_project_file(root_path: String, relative_path: String) -> Result<String,
 
 fn main() {
     tauri::Builder::default()
+        .manage(drive::GoogleLogin::default())
+        .manage(drive::CloudWorkspace::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -693,7 +696,15 @@ fn main() {
             fetch_release_notes,
             reset_window_size,
             scan_project_directory,
-            read_project_file
+            read_project_file,
+            drive::google_oauth_status,
+            drive::google_save_oauth_config,
+            drive::google_login,
+            drive::google_profile,
+            drive::google_drive_connected,
+            drive::google_logout,
+            drive::drive_load_workspace,
+            drive::drive_save_workspace
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowmingo");

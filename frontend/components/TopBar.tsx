@@ -1,5 +1,22 @@
-import { BookOpen, Layers, Network, Plug } from 'lucide-react';
-import type { ActiveTab, McpServerStatus } from '../types/flowmingo';
+import { useState } from 'react';
+import {
+  BookOpen,
+  Cloud,
+  CloudAlert,
+  Layers,
+  LogOut,
+  Network,
+  Plug,
+  RefreshCw,
+  User,
+} from 'lucide-react';
+import type {
+  ActiveTab,
+  AuthMode,
+  DriveSyncState,
+  GoogleAccountProfile,
+  McpServerStatus,
+} from '../types/flowmingo';
 import { FlamingoLogo } from './FlamingoLogo';
 import { type AppUpdateState, UpdateStatusButton } from './UpdateNotice';
 
@@ -10,6 +27,14 @@ interface TopBarProps {
   doneCount: number;
   mcpStatus: McpServerStatus;
   updater?: AppUpdateState;
+  authMode?: AuthMode;
+  accountProfile?: GoogleAccountProfile | null;
+  driveConnected?: boolean;
+  driveSyncState?: DriveSyncState;
+  accountBusy?: boolean;
+  onSyncDriveNow?: () => void;
+  onReconnectDrive?: () => void;
+  onLogout?: () => void;
   onSelectTab: (tab: ActiveTab) => void;
 }
 
@@ -27,8 +52,35 @@ export function TopBar({
   doneCount,
   mcpStatus,
   updater,
+  authMode = 'local',
+  accountProfile = null,
+  driveConnected = false,
+  driveSyncState = 'idle',
+  accountBusy = false,
+  onSyncDriveNow,
+  onReconnectDrive,
+  onLogout,
   onSelectTab,
 }: TopBarProps) {
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  const initialLetter = accountProfile?.email?.[0]?.toUpperCase();
+  const isDriveActive = authMode === 'drive' && driveConnected;
+  const syncStatusText =
+    driveSyncState === 'saving'
+      ? 'Menyimpan ke Google Drive…'
+      : driveSyncState === 'conflict'
+        ? 'Konflik sinkronisasi Google Drive'
+        : driveSyncState === 'error'
+          ? 'Gagal sinkronisasi ke Drive'
+          : isDriveActive
+            ? driveSyncState === 'saved'
+              ? 'Tersinkron ke Google Drive'
+              : 'Google Drive terhubung'
+            : authMode === 'drive'
+              ? 'Google Drive terputus'
+              : 'Mode Lokal (Offline)';
+
   return (
     <header className="w-full border-b border-outline bg-surface-container-low/95 shrink-0 select-none">
       <div className="w-full max-w-7xl mx-auto px-gutter-lg sm:px-gutter-xl py-2.5 flex flex-wrap items-center justify-between gap-gutter-md">
@@ -94,7 +146,7 @@ export function TopBar({
           </div>
         </nav>
 
-        {/* Status pills & Window controls */}
+        {/* Status pills, Update button & Account Menu */}
         <div className="order-2 sm:order-3 flex items-center gap-gutter-sm shrink-0">
           <button
             type="button"
@@ -116,6 +168,141 @@ export function TopBar({
           </button>
 
           {updater && <UpdateStatusButton updater={updater} />}
+
+          {/* PostDove-style Account Menu & Quick Logout */}
+          {onLogout && (
+            <div className="relative">
+              <button
+                id="account-menu-btn"
+                type="button"
+                aria-label="Menu akun"
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                title={
+                  accountProfile?.email
+                    ? `Akun: ${accountProfile.email}`
+                    : 'Akun & Google Drive'
+                }
+                onClick={() => setAccountMenuOpen((o) => !o)}
+                className="relative inline-flex items-center justify-center h-9 w-9 bg-surface-container-high hover:border-primary/60 border border-outline rounded text-on-surface transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/20 text-primary font-label text-label-sm font-bold">
+                  {initialLetter || <User className="w-3.5 h-3.5" aria-hidden="true" />}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`absolute bottom-1 right-1 w-2 h-2 rounded-full ring-1 ring-surface-container-low ${
+                    driveSyncState === 'conflict' || driveSyncState === 'error'
+                      ? 'bg-error'
+                      : isDriveActive
+                        ? 'bg-success'
+                        : 'bg-primary'
+                  }`}
+                />
+              </button>
+
+              {accountMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setAccountMenuOpen(false)}
+                  />
+                  <div
+                    role="menu"
+                    aria-label="Aksi akun dan Google Drive"
+                    className="absolute right-0 mt-1.5 w-64 rounded-md bg-surface-container border border-outline-variant shadow-[0_18px_40px_-8px_rgba(0,0,0,0.75)] p-1.5 z-50 text-body-sm"
+                  >
+                    <div className="px-2.5 py-2 space-y-0.5 border-b border-outline mb-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                        Akun Aktif
+                      </div>
+                      {accountProfile?.name && (
+                        <div className="font-semibold text-on-surface truncate">
+                          {accountProfile.name}
+                        </div>
+                      )}
+                      <div className="font-code text-[11px] text-on-surface-variant truncate">
+                        {accountProfile?.email || 'Mode Lokal (Offline)'}
+                      </div>
+                      <div className="pt-1 flex items-center gap-1.5 text-[11px]">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            driveSyncState === 'conflict' ||
+                            driveSyncState === 'error'
+                              ? 'bg-error'
+                              : isDriveActive
+                                ? 'bg-success'
+                                : 'bg-primary'
+                          }`}
+                        />
+                        <span className="text-on-surface-variant truncate">
+                          {syncStatusText}
+                        </span>
+                      </div>
+                    </div>
+
+                    {authMode === 'drive' && onSyncDriveNow && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onSyncDriveNow();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+                        <span>Sinkronkan ke Drive Sekarang</span>
+                      </button>
+                    )}
+
+                    {onReconnectDrive && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onReconnectDrive();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer disabled:opacity-50"
+                      >
+                        {driveSyncState === 'conflict' ||
+                        driveSyncState === 'error' ? (
+                          <CloudAlert className="w-3.5 h-3.5 text-error shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Cloud className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isDriveActive
+                            ? 'Hubungkan Ulang Google Drive'
+                            : 'Hubungkan Google Drive'}
+                        </span>
+                      </button>
+                    )}
+
+                    <div className="my-1 border-t border-outline" />
+
+                    <button
+                      id="account-signout-btn"
+                      type="button"
+                      role="menuitem"
+                      disabled={accountBusy}
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        onLogout();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left font-medium text-error hover:bg-error/15 cursor-pointer disabled:opacity-50"
+                    >
+                      <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{accountBusy ? 'Keluar…' : 'Keluar (Sign out)'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </header>

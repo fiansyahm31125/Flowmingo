@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { AlertTriangle, RefreshCw, UploadCloud } from 'lucide-react';
 import { FeaturesView } from './components/FeaturesView';
 import { FlamingoLogo } from './components/FlamingoLogo';
 import { GraphView } from './components/GraphView';
 import { McpConnectView } from './components/McpConnectView';
 import { TopBar } from './components/TopBar';
-import { UpdateDialog, useAppUpdate } from './components/UpdateNotice';
+import { type AppUpdateState, UpdateDialog, useAppUpdate } from './components/UpdateNotice';
 import { WikiView } from './components/WikiView';
 import { WindowTitleControls } from './components/WindowTitleControls';
 import type {
   ActiveTab,
   AgentId,
+  AuthMode,
+  DriveSyncState,
   FeatureItem,
   FeatureStatus,
   FlowmingoWorkspaceState,
+  GoogleAccountProfile,
   McpServerStatus,
 } from './types/flowmingo';
 import {
@@ -24,15 +28,62 @@ import {
   savePersistedState,
   subscribeWorkspaceUpdates,
 } from './utils/desktop';
+import {
+  getGoogleProfile,
+  isDriveConflictError,
+  isGoogleDriveConnected,
+  reconnectGoogleDrive,
+  reloadFromGoogleDrive,
+  saveDriveWorkspace,
+  signInWithGoogleDrive,
+  signOutGoogleDrive,
+} from './utils/driveAuth';
 import { createInitialState, wouldCreateCycle } from './utils/flowmingo';
 import { slugify } from './utils/graph';
 
-export default function App() {
-  const [state, setState] = useState<FlowmingoWorkspaceState>(createInitialState);
-  const [hydrated, setHydrated] = useState(false);
+interface AppProps {
+  initialWorkspace?: FlowmingoWorkspaceState;
+  authMode?: AuthMode;
+  initialDriveSession?: string;
+  initialProfile?: GoogleAccountProfile | null;
+  updater?: AppUpdateState;
+  onRegisterBeforeUpdate?: (handler: () => Promise<void>) => void;
+  onLogout?: () => void;
+}
+
+export default function App({
+  initialWorkspace,
+  authMode: initialAuthMode = 'local',
+  initialDriveSession,
+  initialProfile = null,
+  updater: externalUpdater,
+  onRegisterBeforeUpdate,
+  onLogout,
+}: AppProps) {
+  const [state, setState] = useState<FlowmingoWorkspaceState>(
+    () => initialWorkspace ?? createInitialState(),
+  );
+  const [hydrated, setHydrated] = useState(Boolean(initialWorkspace));
+  const [authMode, setAuthMode] = useState<AuthMode>(initialAuthMode);
+  const [driveSession, setDriveSession] = useState<string | undefined>(
+    initialDriveSession,
+  );
+  const [accountProfile, setAccountProfile] =
+    useState<GoogleAccountProfile | null>(initialProfile);
+  const [driveConnected, setDriveConnected] = useState(
+    initialAuthMode === 'drive',
+  );
+  const [driveSyncState, setDriveSyncState] = useState<DriveSyncState>(
+    initialAuthMode === 'drive' ? 'saved' : 'idle',
+  );
+  const [driveError, setDriveError] = useState('');
+  const [accountBusy, setAccountBusy] = useState(false);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('features');
   const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
-  const [focusedGraphNodeId, setFocusedGraphNodeId] = useState<string | null>(null);
+  const [focusedGraphNodeId, setFocusedGraphNodeId] = useState<string | null>(
+    null,
+  );
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus>({
     running: false,
     port: 4319,
@@ -43,19 +94,37 @@ export default function App() {
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const authModeRef = useRef(authMode);
+  authModeRef.current = authMode;
+  const driveSessionRef = useRef(driveSession);
+  driveSessionRef.current = driveSession;
+  const lastSavedDigestRef = useRef<string>(
+    initialWorkspace ? JSON.stringify(initialWorkspace) : '',
+  );
 
   useEffect(() => {
     let active = true;
-    void loadPersistedState().then((loaded) => {
-      if (!active) return;
-      if (loaded) {
-        setState(loaded);
-      }
-      setHydrated(true);
-    });
+    if (!initialWorkspace) {
+      void loadPersistedState().then((loaded) => {
+        if (!active) return;
+        if (loaded) {
+          setState(loaded);
+          lastSavedDigestRef.current = JSON.stringify(loaded);
+        }
+        setHydrated(true);
+      });
+    }
     void getMcpStatus().then((status) => {
       if (active) setMcpStatus(status);
     });
+    if (initialAuthMode === 'drive') {
+      void getGoogleProfile().then((prof) => {
+        if (active && prof) setAccountProfile(prof);
+      });
+      void isGoogleDriveConnected().then((connected) => {
+        if (active) setDriveConnected(connected);
+      });
+    }
     const unsubscribe = subscribeWorkspaceUpdates((next) => {
       setState(next);
       setAnnouncement('Workspace diperbarui oleh AI melalui MCP');
@@ -64,17 +133,58 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [initialWorkspace, initialAuthMode]);
 
   useEffect(() => {
     if (!hydrated) return;
     void savePersistedState(state);
   }, [state, hydrated]);
 
+  const performDriveSave = useCallback(
+    async (force = false) => {
+      if (authModeRef.current !== 'drive' || !driveSessionRef.current) return;
+      const snapshot = stateRef.current;
+      const serialized = JSON.stringify(snapshot);
+      if (!force && serialized === lastSavedDigestRef.current) {
+        return;
+      }
+      setDriveSyncState('saving');
+      setDriveError('');
+      try {
+        await saveDriveWorkspace(snapshot, driveSessionRef.current, force);
+        lastSavedDigestRef.current = serialized;
+        setDriveConnected(true);
+        setDriveSyncState('saved');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setDriveError(msg);
+        setDriveSyncState(isDriveConflictError(err) ? 'conflict' : 'error');
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!hydrated || authMode !== 'drive' || !driveSession) return;
+    const serialized = JSON.stringify(state);
+    if (serialized === lastSavedDigestRef.current) return;
+    const timer = window.setTimeout(() => {
+      void performDriveSave(false);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [state, hydrated, authMode, driveSession, performDriveSave]);
+
   useEffect(() => {
     if (!hydrated) return;
     const onBeforeUnload = () => {
       void savePersistedState(stateRef.current);
+      if (authModeRef.current === 'drive' && driveSessionRef.current) {
+        void saveDriveWorkspace(
+          stateRef.current,
+          driveSessionRef.current,
+          false,
+        ).catch(() => {});
+      }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
@@ -84,11 +194,82 @@ export default function App() {
     await backupBeforeUpdate(stateRef.current);
   }, []);
 
-  const updater = useAppUpdate(handleBeforeUpdateInstall);
+  useEffect(() => {
+    onRegisterBeforeUpdate?.(handleBeforeUpdateInstall);
+  }, [onRegisterBeforeUpdate, handleBeforeUpdateInstall]);
+
+  const internalUpdater = useAppUpdate(handleBeforeUpdateInstall);
+  const updater = externalUpdater ?? internalUpdater;
 
   const announce = useCallback((message: string) => {
     setAnnouncement(message);
   }, []);
+
+  const handleReconnectOrUpgradeDrive = async () => {
+    setAccountBusy(true);
+    setDriveError('');
+    try {
+      if (authMode === 'local' || !driveSession) {
+        const res = await signInWithGoogleDrive();
+        setAuthMode('drive');
+        setDriveSession(res.session);
+        setAccountProfile(res.profile);
+        setDriveConnected(true);
+        setState(res.workspace);
+        lastSavedDigestRef.current = JSON.stringify(res.workspace);
+        setDriveSyncState('saved');
+        announce('Google Drive terhubung dan workspace disinkronkan');
+      } else {
+        const prof = await reconnectGoogleDrive();
+        if (prof) setAccountProfile(prof);
+        setDriveConnected(true);
+        await performDriveSave(false);
+        announce('Koneksi Google Drive diperbarui');
+      }
+    } catch (err) {
+      setDriveError(err instanceof Error ? err.message : String(err));
+      setDriveSyncState('error');
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const handleReloadFromDrive = async () => {
+    setAccountBusy(true);
+    setDriveError('');
+    try {
+      const res = await reloadFromGoogleDrive();
+      setDriveSession(res.session);
+      setState(res.workspace);
+      lastSavedDigestRef.current = JSON.stringify(res.workspace);
+      setDriveConnected(true);
+      setDriveSyncState('saved');
+      announce('Workspace terbaru dimuat dari Google Drive');
+    } catch (err) {
+      setDriveError(err instanceof Error ? err.message : String(err));
+      setDriveSyncState('error');
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+
+  const handleLogoutAction = async () => {
+    setAccountBusy(true);
+    try {
+      await savePersistedState(stateRef.current);
+      if (authModeRef.current === 'drive' && driveSessionRef.current) {
+        await saveDriveWorkspace(
+          stateRef.current,
+          driveSessionRef.current,
+          false,
+        ).catch(() => {});
+      }
+      await signOutGoogleDrive().catch(() => {});
+      onLogout?.();
+    } finally {
+      setAccountBusy(false);
+    }
+  };
 
   const desktop = isDesktopRuntime();
   const doneCount = useMemo(
@@ -140,7 +321,10 @@ export default function App() {
     announce(`Status fitur diubah menjadi ${status}`);
   };
 
-  const handleChangeFeatureParent = (id: string, nextParentId: string | null) => {
+  const handleChangeFeatureParent = (
+    id: string,
+    nextParentId: string | null,
+  ) => {
     setState((prev) => {
       if (wouldCreateCycle(id, nextParentId, prev.features)) {
         return prev;
@@ -249,7 +433,8 @@ export default function App() {
         {
           id,
           title: 'Pemetaan Endpoint & Handler Otomatis',
-          description: 'Dipetakan otomatis oleh coding agent melalui MCP tool sync_project_structure.',
+          description:
+            'Dipetakan otomatis oleh coding agent melalui MCP tool sync_project_structure.',
           module: 'API',
           status: 'proses',
           parentId: prev.features.some((f) => f.id === 'sistem-mcp-hub')
@@ -326,8 +511,51 @@ export default function App() {
         doneCount={doneCount}
         mcpStatus={mcpStatus}
         updater={updater}
+        authMode={authMode}
+        accountProfile={accountProfile}
+        driveConnected={driveConnected}
+        driveSyncState={driveSyncState}
+        accountBusy={accountBusy}
+        onSyncDriveNow={() => void performDriveSave(false)}
+        onReconnectDrive={() => void handleReconnectOrUpgradeDrive()}
+        onLogout={onLogout ? () => void handleLogoutAction() : undefined}
         onSelectTab={setActiveTab}
       />
+
+      {(driveSyncState === 'conflict' || driveSyncState === 'error') &&
+        driveError && (
+          <div
+            role="alert"
+            className="w-full border-b border-error/40 bg-error/10 px-gutter-lg py-2"
+          >
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-body-sm">
+              <div className="flex items-center gap-2 text-error min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{driveError}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={accountBusy}
+                  onClick={() => void handleReloadFromDrive()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Muat Ulang dari Drive</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={accountBusy}
+                  onClick={() => void performDriveSave(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-50"
+                >
+                  <UploadCloud className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Timpa ke Drive</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
       <main className="flex-1 px-gutter-lg sm:px-gutter-xl py-gutter-lg flex flex-col">
         {activeTab === 'features' && (
@@ -395,7 +623,7 @@ export default function App() {
         )}
       </main>
 
-      <UpdateDialog updater={updater} />
+      {!externalUpdater && <UpdateDialog updater={updater} />}
 
       <div aria-live="polite" aria-atomic="true" className="sr-only-live">
         {announcement}

@@ -96,3 +96,20 @@ export interface ProjectScanResult {
   detectedStacks: string[];
   files: ProjectFileEntry[];
 }
+
+export interface GoogleAccountProfile {
+  sub: string;
+  name?: string | null;
+  email: string;
+  picture?: string | null;
+}
+
+export interface GoogleOAuthStatus {
+  configured: boolean;
+  source: 'env' | 'embedded' | 'local' | 'none';
+  clientIdPreview?: string | null;
+}
+
+export type DriveSyncState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+
+export type AuthMode = 'drive' | 'local';

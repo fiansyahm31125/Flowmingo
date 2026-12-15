@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, useCallback, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/alata/latin-400.css';
 import '@fontsource/instrument-sans/latin-400.css';
@@ -10,9 +10,110 @@ import '@fontsource/source-code-pro/latin-500.css';
 import '@fontsource/source-code-pro/latin-600.css';
 import './index.css';
 import App from './App';
+import { SignInView } from './components/SignInView';
+import { UpdateDialog, useAppUpdate } from './components/UpdateNotice';
+import type {
+  AuthMode,
+  FlowmingoWorkspaceState,
+  GoogleAccountProfile,
+} from './types/flowmingo';
+import { backupBeforeUpdate, loadPersistedState } from './utils/desktop';
+import { signInWithGoogleDrive } from './utils/driveAuth';
+import { createInitialState } from './utils/flowmingo';
+
+interface ActiveSession {
+  mode: AuthMode;
+  initialWorkspace: FlowmingoWorkspaceState;
+  driveSession?: string;
+  profile: GoogleAccountProfile | null;
+}
+
+function FlowmingoShell() {
+  const backupRef = useRef<(() => Promise<void>) | null>(null);
+  const handleBeforeInstall = useCallback(async () => {
+    if (backupRef.current) {
+      await backupRef.current();
+    } else {
+      const local = await loadPersistedState();
+      await backupBeforeUpdate(local ?? createInitialState());
+    }
+  }, []);
+
+  const updater = useAppUpdate(handleBeforeInstall);
+  const [session, setSession] = useState<ActiveSession | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleSignInDrive() {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await signInWithGoogleDrive();
+      setSession({
+        mode: 'drive',
+        initialWorkspace: res.workspace,
+        driveSession: res.session,
+        profile: res.profile,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleContinueLocal() {
+    setBusy(true);
+    setError('');
+    try {
+      const loaded = await loadPersistedState();
+      setSession({
+        mode: 'local',
+        initialWorkspace: loaded ?? createInitialState(),
+        profile: null,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!session) {
+    return (
+      <SignInView
+        busy={busy}
+        error={error}
+        updater={updater}
+        onSignInDrive={handleSignInDrive}
+        onContinueLocal={handleContinueLocal}
+      />
+    );
+  }
+
+  return (
+    <>
+      <App
+        initialWorkspace={session.initialWorkspace}
+        authMode={session.mode}
+        initialDriveSession={session.driveSession}
+        initialProfile={session.profile}
+        updater={updater}
+        onRegisterBeforeUpdate={(fn) => {
+          backupRef.current = fn;
+        }}
+        onLogout={() => {
+          setSession(null);
+          setError('');
+        }}
+      />
+      <UpdateDialog updater={updater} />
+    </>
+  );
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <FlowmingoShell />
   </StrictMode>,
 );

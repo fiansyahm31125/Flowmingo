@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.4',
+    title: 'Login Google Drive & Sinkronisasi Workspace Privat',
+    date: '2026-12-15',
+    summary:
+      'Menambahkan sistem login Google OAuth (PKCE) & sinkronisasi otomatis workspace privat ke Google Drive (My Drive/Flowmingo) beserta Menu Akun dan Sign Out ala PostDove.',
+    items: [
+      {
+        category: 'new',
+        text: 'Layar Masuk ke Flowmingo dengan opsi Masuk dengan Google Drive (OAuth 2.0 PKCE loopback), konfigurasi OAuth lokal, serta Lanjut Mode Lokal (Offline).',
+      },
+      {
+        category: 'new',
+        text: 'Sinkronisasi otomatis workspace fitur, Graph, dan Wiki ke folder privat My Drive/Flowmingo/Flowmingo Workspace.json lengkap dengan deteksi konflik SHA-256 & ETag.',
+      },
+      {
+        category: 'improved',
+        text: 'Menu Akun di TopBar dengan status koneksi Drive, tombol Sinkronkan Sekarang, Hubungkan Ulang Google Drive, dan Keluar (Sign out).',
+      },
+    ],
+  },
+  {
     version: '0.1.3',
     title: 'Kontrol Jendela Desktop & Pohon Fitur Root → Sub-fitur',
     date: '2026-12-10',
