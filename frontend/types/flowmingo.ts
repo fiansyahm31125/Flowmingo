@@ -17,6 +17,7 @@ export interface FeatureChecklistItem {
   id: string;
   text: string;
   done: boolean;
+  startDate?: string;
   dueDate?: string;
 }
 
@@ -39,11 +40,21 @@ export interface AgentOption {
     | 'more';
 }
 
+export interface ProjectItem {
+  id: string;
+  name: string;
+  description?: string;
+  color: string;
+  rootPath?: string;
+  updatedAt: string;
+}
+
 export interface FeatureItem {
   id: string;
   title: string;
   description: string;
   module: string;
+  projectId?: string | null;
   status: FeatureStatus;
   parentId?: string | null;
   startDate?: string;
@@ -126,6 +137,7 @@ export interface FlowmingoWorkspaceState {
   projectName: string;
   rootPath: string;
   selectedAgent: AgentId;
+  projects?: ProjectItem[];
   features: FeatureItem[];
   wikis: WikiPage[];
   wikiFolders?: string[];

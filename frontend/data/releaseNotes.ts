@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.10',
+    title: 'Wiki Drag & Drop ala PostDove, Knowledge Graph Modern, Timeline Subtask & CRUD Proyek',
+    date: '2026-12-15',
+    summary:
+      'Drag & drop catatan/folder di Vault Wiki seperti PostDove, pembaruan visual Knowledge Graph (kurva Bézier, glow, mode Force/Radial, adaptif Dark/Light), perhitungan Timeline otomatis dari tanggal terawal sampai terakhir seluruh subtask/checklist, serta CRUD Proyek yang dapat dipilih langsung saat membuat Fitur.',
+    items: [
+      {
+        category: 'new',
+        text: 'Drag & Drop di Vault Wiki ala PostDove: seret catatan ke folder, urutkan antar catatan, seret folder ke dalam folder lain, atau lepas ke dropzone Root.',
+      },
+      {
+        category: 'new',
+        text: 'Timeline Subtask Otomatis + Tanggal Awal & Akhir di Checklist Tugas: setiap Fitur/Task kini menampilkan rentang waktu terawal → terakhir (beserta durasi hari) yang dihitung otomatis dari checklist bertanggal (awal–akhir) dan seluruh sub-fitur di bawahnya.',
+      },
+      {
+        category: 'new',
+        text: 'CRUD Proyek (Kelola Proyek): tambah, ubah nama/deskripsi/warna, dan hapus proyek, lalu pilih proyek langsung dari dropdown saat membuat atau mengedit Fitur serta filter berdasarkan proyek.',
+      },
+      {
+        category: 'improved',
+        text: 'Upgrade Knowledge Graph: tata letak Force dengan anti-overlap & mode Radial, garis lengkung Bézier dengan panah arah, glow node, label pill yang adaptif di mode Dark & Light, serta toggle Label.',
+      },
+    ],
+  },
+  {
     version: '0.1.9',
     title: 'Obsidian Folder & Note CRUD, Trello Task Dates/Checklist & PostDove Appearance',
     date: '2026-12-15',

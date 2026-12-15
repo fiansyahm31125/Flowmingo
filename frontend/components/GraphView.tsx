@@ -69,6 +69,8 @@ export function GraphView({
   const [showWikis, setShowWikis] = useState(true);
   const [showModules, setShowModules] = useState(true);
   const [showSkills, setShowSkills] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [layoutMode, setLayoutMode] = useState<'force' | 'radial'>('force');
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -93,10 +95,11 @@ export function GraphView({
         showModules,
         showSkills,
         skills,
-        width: 820,
-        height: 520,
+        layout: layoutMode,
+        width: 960,
+        height: 600,
       }),
-    [features, wikis, skills, showFeatures, showWikis, showModules, showSkills],
+    [features, wikis, skills, showFeatures, showWikis, showModules, showSkills, layoutMode],
   );
 
   // Clear overrides when graph node set changes drastically
@@ -268,6 +271,33 @@ export function GraphView({
           <div className="flex items-center gap-1 border border-outline rounded-md bg-surface-container-low p-0.5">
             <button
               type="button"
+              onClick={() => {
+                setLayoutMode((m) => (m === 'force' ? 'radial' : 'force'));
+                setNodeOverrides({});
+              }}
+              title="Ganti mode tata letak Graph (Force / Radial)"
+              className="px-2 py-1 rounded font-label text-[11px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+            >
+              {layoutMode === 'force' ? 'Force' : 'Radial'}
+            </button>
+            <button
+              type="button"
+              aria-pressed={showLabels}
+              onClick={() => setShowLabels((v) => !v)}
+              title="Tampilkan/sembunyikan label teks node"
+              className={`px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                showLabels
+                  ? 'bg-primary/20 text-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Label
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 border border-outline rounded-md bg-surface-container-low p-0.5">
+            <button
+              type="button"
               aria-label="Perkecil graph"
               onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
               className="p-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
@@ -305,12 +335,12 @@ export function GraphView({
           <svg
             role="img"
             aria-label="Peta graf hubungan fitur, modul, dan wiki"
-            className="w-full h-full min-h-[520px] cursor-grab active:cursor-grabbing select-none"
-            viewBox="0 0 820 520"
+            className="w-full h-full min-h-[540px] cursor-grab active:cursor-grabbing select-none"
+            viewBox="0 0 960 600"
             onWheel={(e) => {
               e.preventDefault();
               const delta = e.deltaY < 0 ? 0.1 : -0.1;
-              setZoom((z) => Math.max(0.55, Math.min(2, Number((z + delta).toFixed(2)))));
+              setZoom((z) => Math.max(0.45, Math.min(2.4, Number((z + delta).toFixed(2)))));
             }}
             onPointerDown={(e) => {
               if (e.target === e.currentTarget) {
@@ -329,25 +359,48 @@ export function GraphView({
             onPointerLeave={handlePointerUp}
           >
             <defs>
-              <pattern id="obsidian-dots" width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle cx="2" cy="2" r="1" fill="#292F48" />
+              <pattern id="obsidian-dots" width="28" height="28" patternUnits="userSpaceOnUse">
+                <circle cx="2" cy="2" r="1.1" fill="var(--color-outline-variant)" opacity="0.45" />
               </pattern>
+              <radialGradient id="graph-ambient" cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stopColor="var(--color-primary)" stopOpacity="0.09" />
+                <stop offset="100%" stopColor="var(--color-surface-container-low)" stopOpacity="0" />
+              </radialGradient>
+              <filter id="node-glow" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
               <marker
                 id="arrow-hierarchy"
                 viewBox="0 0 10 10"
                 refX="18"
                 refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#FB923C" />
+              </marker>
+              <marker
+                id="arrow-wikilink"
+                viewBox="0 0 10 10"
+                refX="17"
+                refY="5"
                 markerWidth="5"
                 markerHeight="5"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#FB923C" />
+                <path d="M 0 2 L 8 5 L 0 8 z" fill="#38BDF8" />
               </marker>
             </defs>
-            <rect width="820" height="520" fill="url(#obsidian-dots)" />
+            <rect width="960" height="600" fill="url(#obsidian-dots)" />
+            <rect width="960" height="600" fill="url(#graph-ambient)" pointerEvents="none" />
 
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-              {/* Edges */}
+              {/* Curved Quadratic Bézier Edges */}
               {graph.edges.map((edge) => {
                 const src = nodeMap.get(edge.source);
                 const dst = nodeMap.get(edge.target);
@@ -363,29 +416,42 @@ export function GraphView({
                       ? '#38BDF8'
                       : edge.kind === 'docs'
                         ? '#F97316'
-                        : '#475569';
+                        : edge.kind === 'module'
+                          ? '#A78BFA'
+                          : '#64748B';
+                const mx = (src.x + dst.x) / 2;
+                const my = (src.y + dst.y) / 2;
+                const dx = dst.x - src.x;
+                const dy = dst.y - src.y;
+                const curveOffset = edge.kind === 'hierarchy' ? 0.08 : 0.14;
+                const cx = mx - dy * curveOffset;
+                const cy = my + dx * curveOffset;
+                const pathD = `M ${src.x} ${src.y} Q ${cx} ${cy} ${dst.x} ${dst.y}`;
+
                 return (
-                  <line
+                  <path
                     key={edge.id}
-                    x1={src.x}
-                    y1={src.y}
-                    x2={dst.x}
-                    y2={dst.y}
+                    d={pathD}
+                    fill="none"
                     stroke={strokeColor}
                     strokeWidth={
                       edge.kind === 'hierarchy'
                         ? isLit && activeHighlightId
-                          ? 2.4
-                          : 1.6
+                          ? 2.6
+                          : 1.75
                         : isLit && activeHighlightId
-                          ? 2
-                          : 1.2
+                          ? 2.1
+                          : 1.25
                     }
-                    strokeDasharray={edge.kind === 'related' ? '4 4' : undefined}
+                    strokeDasharray={edge.kind === 'related' ? '5 4' : undefined}
                     markerEnd={
-                      edge.kind === 'hierarchy' ? 'url(#arrow-hierarchy)' : undefined
+                      edge.kind === 'hierarchy'
+                        ? 'url(#arrow-hierarchy)'
+                        : edge.kind === 'wikilink'
+                          ? 'url(#arrow-wikilink)'
+                          : undefined
                     }
-                    strokeOpacity={isLit ? 0.8 : 0.15}
+                    strokeOpacity={isLit ? (activeHighlightId ? 0.92 : 0.58) : 0.1}
                   />
                 );
               })}
@@ -393,17 +459,26 @@ export function GraphView({
               {/* Nodes */}
               {positionedNodes.map((node) => {
                 const colors = getNodeColor(node);
-                const radius = node.kind === 'module' ? 14 : 9 + Math.min(8, node.degree * 1.6);
+                const radius =
+                  node.kind === 'module'
+                    ? 16
+                    : node.kind === 'skill'
+                      ? 12
+                      : 10 + Math.min(8, node.degree * 1.4);
                 const isSelected = focusedNodeId === node.id;
+                const isHovered = hoveredId === node.id;
                 const matchesSearch = !needle || node.label.toLowerCase().includes(needle);
                 const isLit =
                   (!activeHighlightId || connectedToActive.has(node.id)) && matchesSearch;
+                const shortLabel =
+                  node.label.length > 22 ? `${node.label.slice(0, 20)}…` : node.label;
+                const pillWidth = Math.max(46, shortLabel.length * 6.3 + 12);
 
                 return (
                   <g
                     key={node.id}
                     transform={`translate(${node.x}, ${node.y})`}
-                    opacity={isLit ? 1 : 0.22}
+                    opacity={isLit ? 1 : 0.16}
                     className="cursor-pointer"
                     onPointerEnter={() => setHoveredId(node.id)}
                     onPointerLeave={() => setHoveredId(null)}
@@ -420,32 +495,79 @@ export function GraphView({
                       };
                     }}
                   >
-                    {isSelected && (
+                    {(isSelected || isHovered) && (
                       <circle
-                        r={radius + 6}
+                        r={radius + 7}
                         fill="none"
-                        stroke="#F97316"
-                        strokeWidth={2}
-                        strokeOpacity={0.85}
+                        stroke={colors.stroke}
+                        strokeWidth={isSelected ? 2.4 : 1.5}
+                        strokeOpacity={isSelected ? 0.9 : 0.55}
+                        filter="url(#node-glow)"
                       />
                     )}
-                    <circle
-                      r={radius}
-                      fill={colors.fill}
-                      stroke={colors.stroke}
-                      strokeWidth={isSelected ? 2.6 : 1.8}
-                      strokeDasharray={node.unresolved ? '3 3' : undefined}
-                    />
-                    <text
-                      y={radius + 14}
-                      textAnchor="middle"
-                      fill="#EFF0FF"
-                      fontSize="11"
-                      fontWeight={isSelected ? '600' : '500'}
-                      style={{ pointerEvents: 'none' }}
-                    >
-                      {node.label.length > 24 ? `${node.label.slice(0, 22)}…` : node.label}
-                    </text>
+                    {node.kind === 'skill' ? (
+                      <rect
+                        x={-radius * 0.85}
+                        y={-radius * 0.85}
+                        width={radius * 1.7}
+                        height={radius * 1.7}
+                        rx={3}
+                        transform="rotate(45)"
+                        fill={colors.fill}
+                        stroke={colors.stroke}
+                        strokeWidth={isSelected ? 2.6 : 1.8}
+                        filter={isSelected || isHovered ? 'url(#node-glow)' : undefined}
+                      />
+                    ) : (
+                      <circle
+                        r={radius}
+                        fill={colors.fill}
+                        stroke={colors.stroke}
+                        strokeWidth={isSelected ? 2.6 : 1.9}
+                        strokeDasharray={node.unresolved ? '3 3' : undefined}
+                        filter={
+                          node.kind === 'module' || isSelected || isHovered
+                            ? 'url(#node-glow)'
+                            : undefined
+                        }
+                      />
+                    )}
+                    {node.kind === 'module' && (
+                      <text
+                        y={3.5}
+                        textAnchor="middle"
+                        fill={colors.text}
+                        fontSize="9"
+                        fontWeight="700"
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        {node.degree}
+                      </text>
+                    )}
+                    {(showLabels || isSelected || isHovered) && (
+                      <g transform={`translate(0, ${radius + 14})`} style={{ pointerEvents: 'none' }}>
+                        <rect
+                          x={-pillWidth / 2}
+                          y={-10}
+                          width={pillWidth}
+                          height={15}
+                          rx={4}
+                          fill="var(--color-surface-container)"
+                          fillOpacity={isSelected || isHovered ? 0.96 : 0.78}
+                          stroke={isSelected ? colors.stroke : 'var(--color-outline)'}
+                          strokeWidth={isSelected ? 1 : 0.6}
+                        />
+                        <text
+                          y={1}
+                          textAnchor="middle"
+                          fill="var(--color-on-surface)"
+                          fontSize="10.5"
+                          fontWeight={isSelected || isHovered ? '600' : '500'}
+                        >
+                          {shortLabel}
+                        </text>
+                      </g>
+                    )}
                   </g>
                 );
               })}

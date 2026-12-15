@@ -6,9 +6,11 @@ import type {
   FlowmingoWorkspaceState,
   McpServerStatus,
   PrivacyMode,
+  ProjectItem,
   ProjectScanResult,
   WikiPage,
 } from '../types/flowmingo';
+import { slugify } from './graph';
 
 const LOCAL_STORAGE_KEY = 'flowmingo.workspace.state.v2';
 
@@ -48,13 +50,43 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
       }))
     : starter.features;
 
+  const projectName =
+    typeof obj.projectName === 'string' && obj.projectName.trim()
+      ? obj.projectName
+      : starter.projectName;
+  const rootPath = typeof obj.rootPath === 'string' ? obj.rootPath : '';
+  const rawProjects = Array.isArray(obj.projects) ? obj.projects : [];
+  const projects: ProjectItem[] =
+    rawProjects.length > 0
+      ? rawProjects
+          .filter(
+            (p): p is ProjectItem =>
+              Boolean(p && typeof p === 'object' && typeof p.name === 'string' && p.name.trim()),
+          )
+          .map((p) => ({
+            id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : slugify(p.name),
+            name: p.name.trim(),
+            description: typeof p.description === 'string' ? p.description : '',
+            color: typeof p.color === 'string' && p.color.trim() ? p.color : '#F97316',
+            rootPath: typeof p.rootPath === 'string' ? p.rootPath : '',
+            updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
+          }))
+      : [
+          {
+            id: slugify(projectName),
+            name: projectName,
+            description: 'Proyek default workspace',
+            color: '#F97316',
+            rootPath,
+            updatedAt: new Date().toISOString(),
+          },
+        ];
+
   return {
-    projectName:
-      typeof obj.projectName === 'string' && obj.projectName.trim()
-        ? obj.projectName
-        : starter.projectName,
-    rootPath: typeof obj.rootPath === 'string' ? obj.rootPath : '',
+    projectName,
+    rootPath,
     selectedAgent: obj.selectedAgent ?? starter.selectedAgent,
+    projects,
     features,
     wikis: hasWikis ? obj.wikis! : starter.wikis,
     wikiFolders: Array.isArray(obj.wikiFolders)

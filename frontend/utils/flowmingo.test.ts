@@ -3,6 +3,7 @@ import { STARTER_FEATURES } from '../data/starterWorkspace';
 import type { FeatureItem } from '../types/flowmingo';
 import {
   buildFeatureTree,
+  computeFeatureTimeline,
   filterFeatures,
   filterFeatureTree,
   flattenFeatureOptions,
@@ -133,5 +134,63 @@ describe('flowmingo feature helpers', () => {
       { id: 'child-a', depth: 1 },
       { id: 'orphan-b', depth: 0 },
     ]);
+  });
+
+  it('computes earliest and latest timeline across checklist start/due dates and descendant sub-features', () => {
+    const items: FeatureItem[] = [
+      {
+        id: 'epic-1',
+        title: 'Epic 1',
+        description: '',
+        module: 'Core',
+        status: 'proses',
+        parentId: null,
+        startDate: '2026-12-10',
+        checklist: [
+          {
+            id: 'c1',
+            text: 'Desain awal',
+            done: true,
+            startDate: '2026-12-05',
+            dueDate: '2026-12-08',
+          },
+        ],
+        files: [],
+        relatedFeatureIds: [],
+        source: 'user',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'sub-1',
+        title: 'Sub 1',
+        description: '',
+        module: 'Core',
+        status: 'belum',
+        parentId: 'epic-1',
+        startDate: '2026-12-12',
+        dueDate: '2026-12-20',
+        checklist: [
+          {
+            id: 'c2',
+            text: 'QA akhir',
+            done: false,
+            startDate: '2026-12-18',
+            dueDate: '2026-12-25',
+          },
+        ],
+        files: [],
+        relatedFeatureIds: [],
+        source: 'user',
+        updatedAt: '2026-12-10T00:00:00Z',
+      },
+    ];
+
+    const tl = computeFeatureTimeline('epic-1', items);
+    expect(tl.earliestDate).toBe('2026-12-05');
+    expect(tl.latestDate).toBe('2026-12-25');
+    expect(tl.subtaskEarliest).toBe('2026-12-05');
+    expect(tl.subtaskLatest).toBe('2026-12-25');
+    expect(tl.durationDays).toBe(21);
+    expect(tl.fromSubtasks).toBe(true);
   });
 });

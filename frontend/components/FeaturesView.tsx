@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
+  CalendarRange,
   Check,
   CheckCircle2,
   CheckSquare,
@@ -15,6 +16,7 @@ import {
   CornerDownRight,
   Cpu,
   FileCode2,
+  FolderKanban,
   FolderTree,
   Network,
   Pencil,
@@ -29,6 +31,7 @@ import type {
   FeatureItem,
   FeaturePriority,
   FeatureStatus,
+  ProjectItem,
   SkillItem,
   WikiPage,
 } from '../types/flowmingo';
@@ -37,6 +40,7 @@ import {
   type FeatureTreeNode,
   filterFeatureTree,
   flattenFeatureOptions,
+  formatShortDateId,
   getFeatureProgress,
   nextFeatureStatus,
 } from '../utils/flowmingo';
@@ -45,12 +49,14 @@ import { FeatureDetailModal } from './FeatureDetailModal';
 
 interface FeaturesViewProps {
   projectName: string;
+  projects?: ProjectItem[];
   features: FeatureItem[];
   wikis?: WikiPage[];
   skills?: SkillItem[];
   onAddFeature: (input: {
     title: string;
     module: string;
+    projectId?: string | null;
     status: FeatureStatus;
     description: string;
     parentId?: string | null;
@@ -63,6 +69,7 @@ interface FeaturesViewProps {
   onDeleteFeature: (id: string) => void;
   onOpenWikiForFeature: (feature: FeatureItem) => void;
   onViewInGraph: (featureId: string) => void;
+  onOpenProjectManager?: () => void;
   onCopySprintSummary?: () => void;
 }
 
@@ -89,6 +96,7 @@ const STATUS_META: Record<
 
 export function FeaturesView({
   projectName,
+  projects = [],
   features,
   wikis = [],
   skills = [],
@@ -99,22 +107,36 @@ export function FeaturesView({
   onDeleteFeature,
   onOpenWikiForFeature,
   onViewInGraph,
+  onOpenProjectManager,
   onCopySprintSummary,
 }: FeaturesViewProps) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FeatureStatus | 'semua'>('semua');
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
+  const [projectFilter, setProjectFilter] = useState<string>('semua');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [copiedFeatureId, setCopiedFeatureId] = useState<string | null>(null);
   const [editingFeatureId, setEditingFeatureId] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState('Umum');
+  const [newProjectId, setNewProjectId] = useState<string>(projects[0]?.id ?? '');
   const [newStatus, setNewStatus] = useState<FeatureStatus>('belum');
   const [newPriority, setNewPriority] = useState<FeaturePriority>('sedang');
   const [newDueDate, setNewDueDate] = useState('');
   const [newParentId, setNewParentId] = useState<string>('');
   const [newDescription, setNewDescription] = useState('');
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, ProjectItem>();
+    for (const p of projects) map.set(p.id, p);
+    return map;
+  }, [projects]);
+
+  const effectiveNewProjectId =
+    newProjectId && projectMap.has(newProjectId)
+      ? newProjectId
+      : (projects[0]?.id ?? '');
 
   const editingFeature = editingFeatureId
     ? features.find((f) => f.id === editingFeatureId) ?? null
@@ -131,10 +153,15 @@ export function FeaturesView({
     return [...set];
   }, [features]);
 
-  const progress = useMemo(() => getFeatureProgress(features), [features]);
+  const scopedFeatures = useMemo(() => {
+    if (projectFilter === 'semua') return features;
+    return features.filter((f) => (f.projectId ?? '') === projectFilter);
+  }, [features, projectFilter]);
+
+  const progress = useMemo(() => getFeatureProgress(scopedFeatures), [scopedFeatures]);
   const treeNodes = useMemo(
-    () => filterFeatureTree(features, query, statusFilter, moduleFilter),
-    [features, query, statusFilter, moduleFilter],
+    () => filterFeatureTree(scopedFeatures, query, statusFilter, moduleFilter),
+    [scopedFeatures, query, statusFilter, moduleFilter],
   );
   const parentOptions = useMemo(() => flattenFeatureOptions(features), [features]);
   const selectedParentFeature = useMemo(
@@ -180,6 +207,9 @@ export function FeaturesView({
     if (parent.module.trim()) {
       setNewModule(parent.module.trim());
     }
+    if (parent.projectId) {
+      setNewProjectId(parent.projectId);
+    }
     setCollapsedIds((prev) => {
       const next = { ...prev };
       delete next[parent.id];
@@ -196,6 +226,7 @@ export function FeaturesView({
     onAddFeature({
       title: cleanTitle,
       module: newModule.trim() || 'Umum',
+      projectId: effectiveNewProjectId || null,
       status: newStatus,
       description: newDescription.trim(),
       parentId: newParentId || null,
@@ -312,6 +343,19 @@ export function FeaturesView({
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              {feat.projectId && projectMap.get(feat.projectId) && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-container-high border border-outline font-label text-label-sm text-on-surface">
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{
+                      backgroundColor:
+                        projectMap.get(feat.projectId)?.color || '#F97316',
+                    }}
+                  />
+                  <span>{projectMap.get(feat.projectId)?.name}</span>
+                </span>
+              )}
               <span className="px-2 py-0.5 rounded bg-surface-container-high border border-outline font-label text-label-sm text-on-surface-variant">
                 {feat.module}
               </span>
@@ -365,9 +409,36 @@ export function FeaturesView({
               </p>
             )}
 
-            {(feat.startDate || feat.dueDate || (feat.checklist && feat.checklist.length > 0)) && (
+            {(feat.startDate ||
+              feat.dueDate ||
+              (feat.checklist && feat.checklist.length > 0) ||
+              node.timeline.earliestDate) && (
               <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                {feat.startDate && (
+                {node.timeline.earliestDate && node.timeline.latestDate && (
+                  <span
+                    title={
+                      node.timeline.fromSubtasks
+                        ? `Timeline gabungan dari sub-task & sub-fitur: ${node.timeline.earliestDate} s/d ${node.timeline.latestDate}`
+                        : `Rentang tanggal fitur: ${node.timeline.earliestDate} s/d ${node.timeline.latestDate}`
+                    }
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-code text-[11px] ${
+                      node.timeline.fromSubtasks
+                        ? 'bg-primary/15 text-primary border-primary/45 font-medium'
+                        : 'bg-surface-container-low text-on-surface-variant border-outline'
+                    }`}
+                  >
+                    <CalendarRange className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      {node.timeline.fromSubtasks ? 'Timeline Subtask: ' : 'Timeline: '}
+                      {formatShortDateId(node.timeline.earliestDate)} →{' '}
+                      {formatShortDateId(node.timeline.latestDate)}
+                      {node.timeline.durationDays !== null
+                        ? ` (${node.timeline.durationDays}h)`
+                        : ''}
+                    </span>
+                  </span>
+                )}
+                {feat.startDate && !node.timeline.fromSubtasks && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant">
                     <Calendar className="w-3 h-3" aria-hidden="true" />
                     <span>Mulai: {feat.startDate}</span>
@@ -561,6 +632,17 @@ export function FeaturesView({
             <span className="px-3 py-1 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant font-label text-label-sm">
               {progress.todo} Belum
             </span>
+            {onOpenProjectManager && (
+              <button
+                type="button"
+                onClick={onOpenProjectManager}
+                title="Kelola daftar proyek (Tambah, Edit, Hapus)"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-primary/50 text-primary font-label text-label-sm hover:bg-burnt-orange-tint/40 cursor-pointer"
+              >
+                <FolderKanban className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Kelola Proyek ({projects.length})</span>
+              </button>
+            )}
             {onCopySprintSummary && (
               <button
                 type="button"
@@ -635,6 +717,27 @@ export function FeaturesView({
           </div>
 
           <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
+            {projects.length > 0 && (
+              <>
+                <label htmlFor="quick-feature-project" className="sr-only-live">
+                  Pilih proyek
+                </label>
+                <select
+                  id="quick-feature-project"
+                  value={effectiveNewProjectId}
+                  onChange={(e) => setNewProjectId(e.target.value)}
+                  title="Pilih Proyek untuk fitur ini"
+                  className="max-w-[160px] rounded-md bg-surface-container-low border border-outline px-2.5 py-gutter-sm font-label text-label-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
             <label htmlFor="quick-feature-parent" className="sr-only-live">
               Induk / Root fitur
             </label>
@@ -766,6 +869,27 @@ export function FeaturesView({
             );
           })}
 
+          {projects.length > 0 && (
+            <>
+              <label htmlFor="project-filter-select" className="sr-only-live">
+                Filter proyek
+              </label>
+              <select
+                id="project-filter-select"
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="ml-1 rounded-full bg-surface-container border border-outline px-3 py-1.5 font-label text-label-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <option value="semua">Semua Proyek</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    Proyek: {p.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
           <label htmlFor="module-filter-select" className="sr-only-live">
             Filter modul
           </label>
@@ -843,6 +967,7 @@ export function FeaturesView({
         <FeatureDetailModal
           feature={editingFeature}
           allFeatures={features}
+          projects={projects}
           onSave={onUpdateFeature}
           onDelete={onDeleteFeature}
           onClose={() => setEditingFeatureId(null)}

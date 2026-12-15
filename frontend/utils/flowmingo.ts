@@ -12,6 +12,16 @@ export interface SubtreeStats {
   todo: number;
 }
 
+export interface FeatureTimeline {
+  earliestDate: string | null;
+  latestDate: string | null;
+  subtaskEarliest: string | null;
+  subtaskLatest: string | null;
+  durationDays: number | null;
+  dateCount: number;
+  fromSubtasks: boolean;
+}
+
 export interface FeatureTreeNode {
   feature: FeatureItem;
   depth: number;
@@ -19,6 +29,7 @@ export interface FeatureTreeNode {
   ancestorTitles: string[];
   children: FeatureTreeNode[];
   subtreeStats: SubtreeStats;
+  timeline: FeatureTimeline;
   matchedDirectly: boolean;
 }
 
@@ -154,6 +165,150 @@ function computeSubtreeStats(children: FeatureTreeNode[]): SubtreeStats {
   return stats;
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validIsoDate(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, 10);
+  return ISO_DATE_RE.test(trimmed) ? trimmed : null;
+}
+
+export function computeFeatureTimeline(
+  featureId: string,
+  features: FeatureItem[],
+): FeatureTimeline {
+  const byId = new Map<string, FeatureItem>();
+  const childrenMap = new Map<string, FeatureItem[]>();
+  for (const f of features) {
+    byId.set(f.id, f);
+    const pid = cleanParentId(f.parentId);
+    if (pid && pid !== f.id) {
+      const list = childrenMap.get(pid) ?? [];
+      list.push(f);
+      childrenMap.set(pid, list);
+    }
+  }
+
+  const root = byId.get(featureId);
+  if (!root) {
+    return {
+      earliestDate: null,
+      latestDate: null,
+      subtaskEarliest: null,
+      subtaskLatest: null,
+      durationDays: null,
+      dateCount: 0,
+      fromSubtasks: false,
+    };
+  }
+
+  const allDates: string[] = [];
+  const subtaskDates: string[] = [];
+  const visited = new Set<string>([root.id]);
+
+  const ownStart = validIsoDate(root.startDate);
+  const ownDue = validIsoDate(root.dueDate);
+  if (ownStart) allDates.push(ownStart);
+  if (ownDue) allDates.push(ownDue);
+
+  for (const chk of root.checklist ?? []) {
+    const cs = validIsoDate(chk.startDate);
+    const cd = validIsoDate(chk.dueDate);
+    if (cs) {
+      allDates.push(cs);
+      subtaskDates.push(cs);
+    }
+    if (cd) {
+      allDates.push(cd);
+      subtaskDates.push(cd);
+    }
+  }
+
+  const stack = [...(childrenMap.get(root.id) ?? [])];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (visited.has(cur.id)) continue;
+    visited.add(cur.id);
+    const sd = validIsoDate(cur.startDate);
+    const dd = validIsoDate(cur.dueDate);
+    if (sd) {
+      allDates.push(sd);
+      subtaskDates.push(sd);
+    }
+    if (dd) {
+      allDates.push(dd);
+      subtaskDates.push(dd);
+    }
+    for (const chk of cur.checklist ?? []) {
+      const cs = validIsoDate(chk.startDate);
+      const cd = validIsoDate(chk.dueDate);
+      if (cs) {
+        allDates.push(cs);
+        subtaskDates.push(cs);
+      }
+      if (cd) {
+        allDates.push(cd);
+        subtaskDates.push(cd);
+      }
+    }
+    for (const child of childrenMap.get(cur.id) ?? []) {
+      if (!visited.has(child.id)) stack.push(child);
+    }
+  }
+
+  allDates.sort();
+  subtaskDates.sort();
+
+  const earliestDate = allDates.length > 0 ? allDates[0] : null;
+  const latestDate = allDates.length > 0 ? allDates[allDates.length - 1] : null;
+  const subtaskEarliest = subtaskDates.length > 0 ? subtaskDates[0] : null;
+  const subtaskLatest =
+    subtaskDates.length > 0 ? subtaskDates[subtaskDates.length - 1] : null;
+
+  let durationDays: number | null = null;
+  if (earliestDate && latestDate) {
+    const startMs = Date.parse(`${earliestDate}T00:00:00Z`);
+    const endMs = Date.parse(`${latestDate}T00:00:00Z`);
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
+      durationDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
+    }
+  }
+
+  return {
+    earliestDate,
+    latestDate,
+    subtaskEarliest,
+    subtaskLatest,
+    durationDays,
+    dateCount: allDates.length,
+    fromSubtasks: subtaskDates.length > 0,
+  };
+}
+
+const SHORT_MONTHS_ID = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];
+
+export function formatShortDateId(isoDate: string): string {
+  const clean = validIsoDate(isoDate);
+  if (!clean) return isoDate;
+  const [y, m, d] = clean.split('-').map(Number);
+  const mon = SHORT_MONTHS_ID[(m || 1) - 1] ?? String(m);
+  const currentYear = new Date().getFullYear();
+  return y === currentYear ? `${d} ${mon}` : `${d} ${mon} ${y}`;
+}
+
 export function buildFeatureTree(features: FeatureItem[]): FeatureTreeNode[] {
   const byId = new Map<string, FeatureItem>();
   for (const feat of features) {
@@ -204,6 +359,7 @@ export function buildFeatureTree(features: FeatureItem[]): FeatureTreeNode[] {
       ancestorTitles,
       children,
       subtreeStats: computeSubtreeStats(children),
+      timeline: computeFeatureTimeline(feat.id, features),
       matchedDirectly: true,
     };
   }

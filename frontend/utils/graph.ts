@@ -130,6 +130,7 @@ export interface GraphBuildOptions {
   showModules?: boolean;
   showSkills?: boolean;
   skills?: SkillItem[];
+  layout?: 'force' | 'radial';
   width?: number;
   height?: number;
 }
@@ -153,8 +154,9 @@ export function buildKnowledgeGraph(
   const showModules = options.showModules ?? true;
   const showSkills = options.showSkills ?? true;
   const skills = options.skills ?? [];
-  const width = options.width ?? 820;
-  const height = options.height ?? 520;
+  const layout = options.layout ?? 'force';
+  const width = options.width ?? 960;
+  const height = options.height ?? 600;
 
   const nodeMap = new Map<string, GraphNode>();
   const rawEdges: GraphEdge[] = [];
@@ -292,24 +294,48 @@ export function buildKnowledgeGraph(
     if (dst) dst.degree += 1;
   }
 
-  // Deterministic initial circle placement
+  // Deterministic initial circle placement grouped by kind
   const cx = width / 2;
   const cy = height / 2;
-  const baseRadius = Math.min(width, height) * 0.33;
-  nodes.forEach((node, idx) => {
-    const angle = (idx / Math.max(1, nodes.length)) * Math.PI * 2 + hashSeed(node.id) * 0.35;
-    const ringFactor =
-      node.kind === 'module' ? 0.45 : node.kind === 'feature' ? 0.85 : 1.05;
-    node.x = cx + Math.cos(angle) * baseRadius * ringFactor;
-    node.y = cy + Math.sin(angle) * baseRadius * ringFactor;
-  });
+  const baseRadius = Math.min(width, height) * 0.36;
+  const byKind = {
+    module: nodes.filter((n) => n.kind === 'module'),
+    feature: nodes.filter((n) => n.kind === 'feature'),
+    wiki: nodes.filter((n) => n.kind === 'wiki'),
+    skill: nodes.filter((n) => n.kind === 'skill'),
+  };
 
-  // Deterministic force-directed relaxation
-  const repulsion = 3600;
-  const springLen = 115;
-  const springK = 0.045;
-  const centerPull = 0.015;
-  const iterations = 75;
+  const placeRing = (list: GraphNode[], ringRadius: number, phase: number) => {
+    list.forEach((node, idx) => {
+      const angle = (idx / Math.max(1, list.length)) * Math.PI * 2 + phase;
+      node.x = cx + Math.cos(angle) * ringRadius;
+      node.y = cy + Math.sin(angle) * ringRadius;
+    });
+  };
+
+  placeRing(byKind.module, baseRadius * 0.42, 0.2);
+  placeRing(byKind.feature, baseRadius * 0.88, 0.6);
+  placeRing(byKind.wiki, baseRadius * 1.18, 1.1);
+  placeRing(byKind.skill, baseRadius * 1.28, 1.8);
+
+  if (layout === 'radial') {
+    for (const node of nodes) {
+      node.x = Math.max(64, Math.min(width - 64, node.x));
+      node.y = Math.max(54, Math.min(height - 54, node.y));
+    }
+    return { nodes, edges: rawEdges };
+  }
+
+  // Deterministic force-directed relaxation with anti-overlap collision separation
+  const repulsion = 6400;
+  const springLen = 132;
+  const springK = 0.042;
+  const centerPull = 0.012;
+  const minSeparation = 72;
+  const iterations = 115;
+
+  const indexById = new Map<string, number>();
+  nodes.forEach((n, idx) => indexById.set(n.id, idx));
 
   for (let step = 0; step < iterations; step++) {
     const dispX = new Float64Array(nodes.length);
@@ -321,12 +347,16 @@ export function buildKnowledgeGraph(
         let dy = nodes[i].y - nodes[j].y;
         let distSq = dx * dx + dy * dy;
         if (distSq < 1) {
-          dx = 1;
+          const jitter = (hashSeed(nodes[i].id + nodes[j].id) - 0.5) * 2 || 1;
+          dx = jitter;
           dy = 1;
-          distSq = 2;
+          distSq = dx * dx + dy * dy;
         }
         const dist = Math.sqrt(distSq);
-        const force = repulsion / distSq;
+        let force = repulsion / distSq;
+        if (dist < minSeparation) {
+          force += (minSeparation - dist) * 0.65;
+        }
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
         dispX[i] += fx;
@@ -336,9 +366,6 @@ export function buildKnowledgeGraph(
       }
     }
 
-    const indexById = new Map<string, number>();
-    nodes.forEach((n, idx) => indexById.set(n.id, idx));
-
     for (const edge of rawEdges) {
       const si = indexById.get(edge.source);
       const ti = indexById.get(edge.target);
@@ -346,8 +373,13 @@ export function buildKnowledgeGraph(
       const dx = nodes[ti].x - nodes[si].x;
       const dy = nodes[ti].y - nodes[si].y;
       const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
-      const targetLen = edge.kind === 'hierarchy' ? 78 : springLen;
-      const k = edge.kind === 'hierarchy' ? 0.075 : springK;
+      const targetLen =
+        edge.kind === 'hierarchy'
+          ? 92
+          : edge.kind === 'module'
+            ? 118
+            : springLen;
+      const k = edge.kind === 'hierarchy' ? 0.07 : springK;
       const delta = (dist - targetLen) * k;
       const fx = (dx / dist) * delta;
       const fy = (dy / dist) * delta;
@@ -358,15 +390,16 @@ export function buildKnowledgeGraph(
     }
 
     for (let i = 0; i < nodes.length; i++) {
-      dispX[i] += (cx - nodes[i].x) * centerPull;
-      dispY[i] += (cy - nodes[i].y) * centerPull;
+      const hubPull = nodes[i].kind === 'module' ? centerPull * 1.4 : centerPull;
+      dispX[i] += (cx - nodes[i].x) * hubPull;
+      dispY[i] += (cy - nodes[i].y) * hubPull;
 
-      const maxStep = 14 * (1 - step / (iterations + 10));
+      const maxStep = 16 * (1 - step / (iterations + 12));
       const mag = Math.sqrt(dispX[i] * dispX[i] + dispY[i] * dispY[i]);
       if (mag > 0) {
         const clamped = Math.min(mag, maxStep);
-        nodes[i].x = Math.max(48, Math.min(width - 48, nodes[i].x + (dispX[i] / mag) * clamped));
-        nodes[i].y = Math.max(44, Math.min(height - 44, nodes[i].y + (dispY[i] / mag) * clamped));
+        nodes[i].x = Math.max(64, Math.min(width - 64, nodes[i].x + (dispX[i] / mag) * clamped));
+        nodes[i].y = Math.max(54, Math.min(height - 54, nodes[i].y + (dispY[i] / mag) * clamped));
       }
     }
   }

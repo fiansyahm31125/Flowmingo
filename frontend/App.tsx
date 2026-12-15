@@ -7,6 +7,7 @@ import { FeaturesView } from './components/FeaturesView';
 import { FlamingoLogo } from './components/FlamingoLogo';
 import { GraphView } from './components/GraphView';
 import { McpConnectView } from './components/McpConnectView';
+import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { SkillsView } from './components/SkillsView';
 import { TopBar } from './components/TopBar';
 import { type AppUpdateState, UpdateDialog, useAppUpdate } from './components/UpdateNotice';
@@ -24,6 +25,7 @@ import type {
   FlowmingoWorkspaceState,
   GoogleAccountProfile,
   McpServerStatus,
+  ProjectItem,
   SavedProjectSnapshot,
   WikiPage,
 } from './types/flowmingo';
@@ -109,6 +111,7 @@ export default function App({
   const [wikiShareOpen, setWikiShareOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
     resolveAppearance(
       (initialWorkspace?.appearance as Partial<AppearanceSettings> | undefined) ??
@@ -354,6 +357,84 @@ export default function App({
     [state.features],
   );
 
+  const managedProjects = useMemo<ProjectItem[]>(() => {
+    if (state.projects && state.projects.length > 0) return state.projects;
+    return [
+      {
+        id: slugify(state.projectName),
+        name: state.projectName,
+        description: 'Proyek default workspace',
+        color: '#F97316',
+        rootPath: state.rootPath,
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+  }, [state.projects, state.projectName, state.rootPath]);
+
+  const projectFeatureCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of state.features) {
+      if (f.projectId) {
+        counts[f.projectId] = (counts[f.projectId] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [state.features]);
+
+  const handleAddManagedProject = (input: {
+    name: string;
+    description: string;
+    color: string;
+    rootPath?: string;
+  }) => {
+    const clean = input.name.trim();
+    if (!clean) return;
+    const baseId = slugify(clean);
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const current = prev.projects && prev.projects.length > 0 ? prev.projects : managedProjects;
+      const id = current.some((p) => p.id === baseId)
+        ? `${baseId}-${Date.now().toString(36).slice(-4)}`
+        : baseId;
+      const item: ProjectItem = {
+        id,
+        name: clean,
+        description: input.description,
+        color: input.color || '#F97316',
+        rootPath: input.rootPath,
+        updatedAt: now,
+      };
+      return { ...prev, projects: [...current, item] };
+    });
+    announce(`Proyek "${clean}" ditambahkan`);
+  };
+
+  const handleUpdateManagedProject = (updated: ProjectItem) => {
+    setState((prev) => {
+      const current = prev.projects && prev.projects.length > 0 ? prev.projects : managedProjects;
+      return {
+        ...prev,
+        projects: current.map((p) => (p.id === updated.id ? updated : p)),
+      };
+    });
+    announce(`Proyek "${updated.name}" diperbarui`);
+  };
+
+  const handleDeleteManagedProject = (projectId: string) => {
+    setState((prev) => {
+      const current = prev.projects && prev.projects.length > 0 ? prev.projects : managedProjects;
+      if (current.length <= 1) return prev;
+      return {
+        ...prev,
+        projects: current.filter((p) => p.id !== projectId),
+        features: prev.features.map((f) =>
+          f.projectId === projectId ? { ...f, projectId: null } : f,
+        ),
+      };
+    });
+    announce('Proyek dihapus');
+  };
+
   useEffect(() => {
     applyAppearanceToDocument(appearance);
     saveAppearance(appearance);
@@ -382,6 +463,7 @@ export default function App({
   const handleAddFeature = (input: {
     title: string;
     module: string;
+    projectId?: string | null;
     status: FeatureStatus;
     description: string;
     parentId?: string | null;
@@ -403,6 +485,7 @@ export default function App({
         title: input.title,
         description: input.description,
         module: input.module,
+        projectId: input.projectId ?? null,
         status: input.status,
         parentId: validParentId,
         startDate: now.slice(0, 10),
@@ -583,6 +666,70 @@ export default function App({
       return { ...prev, wikiFolders: nextFolders, wikis: nextWikis };
     });
     announce(`Folder "${folderName}" beserta catatannya dihapus`);
+  };
+
+  const handleMoveWiki = (
+    slug: string,
+    targetFolder: string,
+    beforeSlug?: string,
+  ) => {
+    const cleanFolder = targetFolder
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+    setState((prev) => {
+      const moving = prev.wikis.find((w) => w.slug === slug);
+      if (!moving) return prev;
+      const updatedNote: WikiPage = {
+        ...moving,
+        folder: cleanFolder || undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      const without = prev.wikis.filter((w) => w.slug !== slug);
+      let nextWikis: WikiPage[];
+      if (beforeSlug) {
+        const idx = without.findIndex((w) => w.slug === beforeSlug);
+        if (idx >= 0) {
+          nextWikis = [
+            ...without.slice(0, idx),
+            updatedNote,
+            ...without.slice(idx),
+          ];
+        } else {
+          nextWikis = [...without, updatedNote];
+        }
+      } else {
+        nextWikis = [updatedNote, ...without];
+      }
+      const nextFolders =
+        cleanFolder && !(prev.wikiFolders ?? []).includes(cleanFolder)
+          ? [...(prev.wikiFolders ?? []), cleanFolder]
+          : (prev.wikiFolders ?? []);
+      return { ...prev, wikis: nextWikis, wikiFolders: nextFolders };
+    });
+    announce(
+      cleanFolder
+        ? `Catatan dipindahkan ke folder /${cleanFolder}`
+        : 'Catatan dipindahkan ke Root',
+    );
+  };
+
+  const handleMoveFolder = (
+    sourceFolder: string,
+    targetParentFolder: string | null,
+  ) => {
+    const leafName = sourceFolder.split('/').pop() || sourceFolder;
+    const cleanTarget = targetParentFolder
+      ? targetParentFolder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      : '';
+    const nextPath = cleanTarget ? `${cleanTarget}/${leafName}` : leafName;
+    if (
+      nextPath === sourceFolder ||
+      (cleanTarget && cleanTarget.startsWith(`${sourceFolder}/`))
+    ) {
+      return;
+    }
+    handleRenameWikiFolder(sourceFolder, nextPath);
   };
 
   const handleDeleteWiki = (slug: string) => {
@@ -1021,6 +1168,7 @@ export default function App({
         {activeTab === 'features' && (
           <FeaturesView
             projectName={state.projectName}
+            projects={managedProjects}
             features={state.features}
             wikis={state.wikis}
             skills={state.skills}
@@ -1034,6 +1182,7 @@ export default function App({
               setFocusedGraphNodeId(`feature:${featureId}`);
               setActiveTab('graph');
             }}
+            onOpenProjectManager={() => setProjectManagerOpen(true)}
             onCopySprintSummary={handleCopySprintSummary}
           />
         )}
@@ -1076,6 +1225,8 @@ export default function App({
             onCreateFolder={handleCreateWikiFolder}
             onRenameFolder={handleRenameWikiFolder}
             onDeleteFolder={handleDeleteWikiFolder}
+            onMoveWiki={handleMoveWiki}
+            onMoveFolder={handleMoveFolder}
             onViewInGraph={(slug) => {
               setFocusedGraphNodeId(`wiki:${slug}`);
               setActiveTab('graph');
@@ -1220,6 +1371,16 @@ export default function App({
           onAnnounce={announce}
         />
       )}
+
+      <ProjectManagerModal
+        open={projectManagerOpen}
+        projects={managedProjects}
+        featureCounts={projectFeatureCounts}
+        onCreateProject={handleAddManagedProject}
+        onUpdateProject={handleUpdateManagedProject}
+        onDeleteProject={handleDeleteManagedProject}
+        onClose={() => setProjectManagerOpen(false)}
+      />
 
       <AppearanceModal
         open={appearanceOpen}

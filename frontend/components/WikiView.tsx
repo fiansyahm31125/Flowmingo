@@ -15,6 +15,7 @@ import {
   FolderOpen,
   FolderOutput,
   FolderPlus,
+  GripVertical,
   Link2,
   Network,
   Pencil,
@@ -57,6 +58,8 @@ interface WikiViewProps {
   onCreateFolder?: (folderName: string) => void;
   onRenameFolder?: (oldName: string, newName: string) => void;
   onDeleteFolder?: (folderName: string) => void;
+  onMoveWiki?: (slug: string, targetFolder: string, beforeSlug?: string) => void;
+  onMoveFolder?: (sourceFolder: string, targetFolder: string | null) => void;
   onViewInGraph: (slug: string) => void;
   onOpenShareModal?: () => void;
   onImportObsidianVault?: () => void;
@@ -98,6 +101,8 @@ export function WikiView({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  onMoveWiki,
+  onMoveFolder,
   onViewInGraph,
   onOpenShareModal,
   onImportObsidianVault,
@@ -111,6 +116,12 @@ export function WikiView({
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [draggingItem, setDraggingItem] = useState<
+    | { kind: 'wiki'; slug: string }
+    | { kind: 'folder'; folder: string }
+    | null
+  >(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -566,14 +577,75 @@ export function WikiView({
         </div>
 
         <ul className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
-          {/* Obsidian Folder Tree */}
+          {/* Obsidian Folder Tree with PostDove-style Drag & Drop */}
           {allFolders.map((folder) => {
             const folderPages = pagesByFolder.get(folder) ?? [];
             const isCollapsed = Boolean(collapsedFolders[folder]);
             const isRenaming = renamingFolder === folder;
+            const folderDropKey = `folder:${folder}`;
+            const isFolderDropActive = dropTarget === folderDropKey;
+            const isDraggingThisFolder =
+              draggingItem?.kind === 'folder' && draggingItem.folder === folder;
             return (
-              <li key={`folder:${folder}`} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-surface-container-low group">
+              <li
+                key={`folder:${folder}`}
+                className={`flex flex-col gap-0.5 ${isDraggingThisFolder ? 'opacity-50' : ''}`}
+              >
+                <div
+                  draggable={!isRenaming && Boolean(onMoveFolder)}
+                  onDragStart={(e) => {
+                    if (isRenaming) return;
+                    setDraggingItem({ kind: 'folder', folder });
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', `folder:${folder}`);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingItem(null);
+                    setDropTarget(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (!draggingItem) return;
+                    if (
+                      draggingItem.kind === 'folder' &&
+                      (draggingItem.folder === folder ||
+                        folder.startsWith(`${draggingItem.folder}/`))
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropTarget !== folderDropKey) setDropTarget(folderDropKey);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTarget === folderDropKey) setDropTarget(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDropTarget(null);
+                    if (!draggingItem) return;
+                    if (draggingItem.kind === 'wiki') {
+                      onMoveWiki?.(draggingItem.slug, folder);
+                      setCollapsedFolders((p) => ({ ...p, [folder]: false }));
+                    } else if (
+                      draggingItem.kind === 'folder' &&
+                      draggingItem.folder !== folder &&
+                      !folder.startsWith(`${draggingItem.folder}/`)
+                    ) {
+                      onMoveFolder?.(draggingItem.folder, folder);
+                      setCollapsedFolders((p) => ({ ...p, [folder]: false }));
+                    }
+                    setDraggingItem(null);
+                  }}
+                  className={`flex items-center gap-1 rounded-md px-1.5 py-1 group transition-colors ${
+                    isFolderDropActive
+                      ? 'bg-primary/15 ring-2 ring-primary'
+                      : 'hover:bg-surface-container-low'
+                  }`}
+                >
+                  <GripVertical
+                    className="w-3 h-3 text-on-surface-variant/45 group-hover:text-on-surface-variant shrink-0 cursor-grab"
+                    aria-hidden="true"
+                  />
                   <button
                     type="button"
                     onClick={() =>
@@ -677,23 +749,68 @@ export function WikiView({
                   <ul className="ml-3 pl-2 border-l border-outline flex flex-col gap-0.5">
                     {folderPages.map((page) => {
                       const isSelected = page.slug === currentSlug;
+                      const noteDropKey = `wiki:${page.slug}`;
+                      const isNoteDropActive = dropTarget === noteDropKey;
+                      const isDraggingNote =
+                        draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
                       return (
-                        <li key={page.slug}>
+                        <li
+                          key={page.slug}
+                          draggable={Boolean(onMoveWiki)}
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            setDraggingItem({ kind: 'wiki', slug: page.slug });
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', `wiki:${page.slug}`);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingItem(null);
+                            setDropTarget(null);
+                          }}
+                          onDragOver={(e) => {
+                            if (draggingItem?.kind !== 'wiki' || draggingItem.slug === page.slug) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dropTarget !== noteDropKey) setDropTarget(noteDropKey);
+                          }}
+                          onDragLeave={() => {
+                            if (dropTarget === noteDropKey) setDropTarget(null);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setDropTarget(null);
+                            if (draggingItem?.kind === 'wiki' && draggingItem.slug !== page.slug) {
+                              onMoveWiki?.(draggingItem.slug, folder, page.slug);
+                            }
+                            setDraggingItem(null);
+                          }}
+                          className={`${isDraggingNote ? 'opacity-45' : ''} ${
+                            isNoteDropActive ? 'border-t-2 border-t-primary pt-0.5' : ''
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={() => {
                               setCreatedBanner(null);
                               navigateToSlug(page.slug);
                             }}
-                            className={`w-full text-left rounded-md px-2.5 py-1.5 border transition-colors cursor-pointer ${
+                            className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-pointer group ${
                               isSelected
                                 ? 'bg-surface-container-high border-primary/70 text-on-surface'
                                 : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1.5">
-                              <span className="font-title text-[12.5px] truncate">
-                                {page.title}
+                              <span className="flex items-center gap-1 min-w-0">
+                                <GripVertical
+                                  className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0 cursor-grab"
+                                  aria-hidden="true"
+                                />
+                                <span className="font-title text-[12.5px] truncate">
+                                  {page.title}
+                                </span>
                               </span>
                               {page.source === 'mcp' ? (
                                 <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
@@ -714,23 +831,65 @@ export function WikiView({
           {/* Root-level Notes */}
           {rootPages.map((page) => {
             const isSelected = page.slug === currentSlug;
+            const noteDropKey = `wiki:${page.slug}`;
+            const isNoteDropActive = dropTarget === noteDropKey;
+            const isDraggingNote =
+              draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
             return (
-              <li key={page.slug}>
+              <li
+                key={page.slug}
+                draggable={Boolean(onMoveWiki)}
+                onDragStart={(e) => {
+                  setDraggingItem({ kind: 'wiki', slug: page.slug });
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', `wiki:${page.slug}`);
+                }}
+                onDragEnd={() => {
+                  setDraggingItem(null);
+                  setDropTarget(null);
+                }}
+                onDragOver={(e) => {
+                  if (draggingItem?.kind !== 'wiki' || draggingItem.slug === page.slug) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropTarget !== noteDropKey) setDropTarget(noteDropKey);
+                }}
+                onDragLeave={() => {
+                  if (dropTarget === noteDropKey) setDropTarget(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDropTarget(null);
+                  if (draggingItem?.kind === 'wiki' && draggingItem.slug !== page.slug) {
+                    onMoveWiki?.(draggingItem.slug, '', page.slug);
+                  }
+                  setDraggingItem(null);
+                }}
+                className={`${isDraggingNote ? 'opacity-45' : ''} ${
+                  isNoteDropActive ? 'border-t-2 border-t-primary pt-0.5' : ''
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setCreatedBanner(null);
                     navigateToSlug(page.slug);
                   }}
-                  className={`w-full text-left rounded-md px-3 py-2 border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`w-full text-left rounded-md px-2.5 py-2 border transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     isSelected
                       ? 'bg-surface-container-high border-primary/70 text-on-surface'
                       : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-title text-title-sm truncate">
-                      {page.title}
+                    <span className="flex items-center gap-1 min-w-0">
+                      <GripVertical
+                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0 cursor-grab"
+                        aria-hidden="true"
+                      />
+                      <span className="font-title text-title-sm truncate">
+                        {page.title}
+                      </span>
                     </span>
                     {page.source === 'mcp' ? (
                       <Cpu
@@ -745,7 +904,7 @@ export function WikiView({
                     )}
                   </div>
                   {page.tags.length > 0 && (
-                    <p className="font-code text-[11px] text-on-surface-variant truncate mt-0.5">
+                    <p className="font-code text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
                       {page.tags.map((t) => `#${t}`).join(' ')}
                     </p>
                   )}
@@ -753,6 +912,37 @@ export function WikiView({
               </li>
             );
           })}
+
+          {/* Root Dropzone (appears while dragging a note or folder) */}
+          {draggingItem && (
+            <li
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dropTarget !== 'root') setDropTarget('root');
+              }}
+              onDragLeave={() => {
+                if (dropTarget === 'root') setDropTarget(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDropTarget(null);
+                if (draggingItem.kind === 'wiki') {
+                  onMoveWiki?.(draggingItem.slug, '');
+                } else if (draggingItem.kind === 'folder') {
+                  onMoveFolder?.(draggingItem.folder, null);
+                }
+                setDraggingItem(null);
+              }}
+              className={`mt-1 rounded-md border border-dashed px-3 py-2 text-center font-label text-[11px] transition-colors ${
+                dropTarget === 'root'
+                  ? 'border-primary bg-primary/15 text-primary'
+                  : 'border-outline-variant bg-surface-container-low/50 text-on-surface-variant'
+              }`}
+            >
+              Lepas di sini untuk memindahkan ke Root (Tanpa Folder)
+            </li>
+          )}
         </ul>
       </aside>
 

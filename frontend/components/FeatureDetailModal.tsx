@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
   Calendar,
+  CalendarRange,
   CheckSquare,
   FileCode2,
   Flag,
+  FolderKanban,
   Plus,
   Square,
   Trash2,
@@ -14,12 +16,18 @@ import type {
   FeatureItem,
   FeaturePriority,
   FeatureStatus,
+  ProjectItem,
 } from '../types/flowmingo';
-import { flattenFeatureOptions } from '../utils/flowmingo';
+import {
+  computeFeatureTimeline,
+  flattenFeatureOptions,
+  formatShortDateId,
+} from '../utils/flowmingo';
 
 interface FeatureDetailModalProps {
   feature: FeatureItem;
   allFeatures: FeatureItem[];
+  projects?: ProjectItem[];
   onSave: (updated: FeatureItem) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
@@ -28,6 +36,7 @@ interface FeatureDetailModalProps {
 export function FeatureDetailModal({
   feature,
   allFeatures,
+  projects = [],
   onSave,
   onDelete,
   onClose,
@@ -35,6 +44,9 @@ export function FeatureDetailModal({
   const [title, setTitle] = useState(feature.title);
   const [description, setDescription] = useState(feature.description);
   const [module, setModule] = useState(feature.module);
+  const [projectId, setProjectId] = useState<string>(
+    feature.projectId ?? projects[0]?.id ?? '',
+  );
   const [status, setStatus] = useState<FeatureStatus>(feature.status);
   const [priority, setPriority] = useState<FeaturePriority>(
     feature.priority ?? 'sedang',
@@ -46,12 +58,24 @@ export function FeatureDetailModal({
     () => feature.checklist ?? [],
   );
   const [newTaskText, setNewTaskText] = useState('');
+  const [newTaskStartDate, setNewTaskStartDate] = useState('');
   const [newTaskDate, setNewTaskDate] = useState('');
   const [files, setFiles] = useState<string[]>(() => feature.files ?? []);
   const [newFile, setNewFile] = useState('');
 
   const parentOptions = flattenFeatureOptions(allFeatures, feature.id);
   const doneTasks = checklist.filter((c) => c.done).length;
+  const liveFeatures = allFeatures.map((f) =>
+    f.id === feature.id
+      ? {
+          ...f,
+          startDate: startDate || undefined,
+          dueDate: dueDate || undefined,
+          checklist,
+        }
+      : f,
+  );
+  const timeline = computeFeatureTimeline(feature.id, liveFeatures);
 
   function handleAddChecklistItem() {
     const clean = newTaskText.trim();
@@ -62,10 +86,12 @@ export function FeatureDetailModal({
         id: `chk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
         text: clean,
         done: false,
+        startDate: newTaskStartDate || undefined,
         dueDate: newTaskDate || undefined,
       },
     ]);
     setNewTaskText('');
+    setNewTaskStartDate('');
     setNewTaskDate('');
   }
 
@@ -85,6 +111,7 @@ export function FeatureDetailModal({
       title: cleanTitle,
       description: description.trim(),
       module: module.trim() || 'Umum',
+      projectId: projectId || null,
       status,
       priority,
       parentId: parentId || null,
@@ -229,6 +256,50 @@ export function FeatureDetailModal({
             </div>
           </div>
 
+          {projects.length > 0 && (
+            <div>
+              <label
+                htmlFor="edit-feature-project"
+                className="flex items-center gap-1 font-label text-label-sm text-on-surface-variant mb-1"
+              >
+                <FolderKanban className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                <span>Proyek</span>
+              </label>
+              <select
+                id="edit-feature-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className="w-full rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-label text-label-sm text-on-surface"
+              >
+                <option value="">— Tanpa Proyek Khusus —</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {timeline.earliestDate && timeline.latestDate && (
+            <div className="rounded-md bg-surface-container-low border border-primary/35 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-body-sm">
+                <CalendarRange className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                <span className="font-label text-on-surface">
+                  Timeline {timeline.fromSubtasks ? '(Gabungan Sub-task & Sub-fitur)' : 'Fitur'}:
+                </span>
+                <span className="font-code text-primary font-semibold">
+                  {formatShortDateId(timeline.earliestDate)} → {formatShortDateId(timeline.latestDate)}
+                </span>
+              </div>
+              {timeline.durationDays !== null && (
+                <span className="px-2 py-0.5 rounded-full bg-primary/15 border border-primary/30 font-code text-[11px] text-primary">
+                  {timeline.durationDays} hari
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Dates Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
             <div>
@@ -337,21 +408,41 @@ export function FeatureDetailModal({
                           : 'text-on-surface'
                       }`}
                     />
-                    <input
-                      type="date"
-                      aria-label={`Tanggal tugas ${item.text}`}
-                      value={item.dueDate ?? ''}
-                      onChange={(e) =>
-                        setChecklist((prev) =>
-                          prev.map((c) =>
-                            c.id === item.id
-                              ? { ...c, dueDate: e.target.value || undefined }
-                              : c,
-                          ),
-                        )
-                      }
-                      className="rounded bg-surface-container-low border border-outline px-1.5 py-0.5 font-code text-[11px] text-on-surface-variant"
-                    />
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="date"
+                        title="Tanggal awal tugas"
+                        aria-label={`Tanggal awal tugas ${item.text}`}
+                        value={item.startDate ?? ''}
+                        onChange={(e) =>
+                          setChecklist((prev) =>
+                            prev.map((c) =>
+                              c.id === item.id
+                                ? { ...c, startDate: e.target.value || undefined }
+                                : c,
+                            ),
+                          )
+                        }
+                        className="rounded bg-surface-container-low border border-outline px-1.5 py-0.5 font-code text-[11px] text-on-surface-variant"
+                      />
+                      <span className="text-[10px] text-on-surface-variant">→</span>
+                      <input
+                        type="date"
+                        title="Tanggal akhir tugas"
+                        aria-label={`Tanggal akhir tugas ${item.text}`}
+                        value={item.dueDate ?? ''}
+                        onChange={(e) =>
+                          setChecklist((prev) =>
+                            prev.map((c) =>
+                              c.id === item.id
+                                ? { ...c, dueDate: e.target.value || undefined }
+                                : c,
+                            ),
+                          )
+                        }
+                        className="rounded bg-surface-container-low border border-outline px-1.5 py-0.5 font-code text-[11px] text-on-surface-variant"
+                      />
+                    </div>
                     <button
                       type="button"
                       aria-label={`Hapus tugas ${item.text}`}
@@ -383,13 +474,25 @@ export function FeatureDetailModal({
                 placeholder="+ Tambah tugas checklist..."
                 className="flex-1 min-w-[180px] rounded bg-surface-container border border-outline px-2.5 py-1.5 font-body text-body-sm text-on-surface"
               />
-              <input
-                type="date"
-                aria-label="Tanggal tugas baru"
-                value={newTaskDate}
-                onChange={(e) => setNewTaskDate(e.target.value)}
-                className="rounded bg-surface-container border border-outline px-2 py-1.5 font-code text-[11px] text-on-surface"
-              />
+              <div className="flex items-center gap-1">
+                <input
+                  type="date"
+                  title="Tanggal awal tugas baru"
+                  aria-label="Tanggal awal tugas baru"
+                  value={newTaskStartDate}
+                  onChange={(e) => setNewTaskStartDate(e.target.value)}
+                  className="rounded bg-surface-container border border-outline px-2 py-1.5 font-code text-[11px] text-on-surface"
+                />
+                <span className="text-[10px] text-on-surface-variant">→</span>
+                <input
+                  type="date"
+                  title="Tanggal akhir tugas baru"
+                  aria-label="Tanggal akhir tugas baru"
+                  value={newTaskDate}
+                  onChange={(e) => setNewTaskDate(e.target.value)}
+                  className="rounded bg-surface-container border border-outline px-2 py-1.5 font-code text-[11px] text-on-surface"
+                />
+              </div>
               <button
                 type="button"
                 onClick={handleAddChecklistItem}
