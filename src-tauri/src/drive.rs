@@ -1,4 +1,4 @@
-use crate::mcp::{self, McpSharedState, WORKSPACE_UPDATED_EVENT};
+﻿use crate::mcp::{self, McpSharedState, WORKSPACE_UPDATED_EVENT};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -23,9 +23,14 @@ use tokio::{
 const FILES: &str = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+const SHARED_DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive";
 const WORKSPACE_LIMIT: usize = 24 * 1024 * 1024;
 const WORKSPACE_FORMAT: &str = "flowmingo-workspace-v1";
 const WORKSPACE_FILE_NAME: &str = "Flowmingo Workspace.json";
+const WIKI_SHARE_FORMAT: &str = "flowmingo-wiki-share-v1";
+const WIKI_SHARES_TAG: &str = "wiki-shares-v1";
+const WIKI_SHARES_FILE_NAME: &str = "Flowmingo Wiki Shares.json";
+const SHARED_WIKI_FILE_NAME: &str = "Flowmingo Shared Wiki.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,6 +97,19 @@ impl DriveSession {
 
 #[derive(Default)]
 pub struct CloudWorkspace(Mutex<Option<WorkspaceSession>>);
+
+#[derive(Default)]
+pub struct DriveWrites(Mutex<()>);
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WikiSharePairing {
+    pub email: String,
+    pub role: String,
+    pub wiki_slugs: Vec<String>,
+    pub file_id: String,
+    pub updated_at: String,
+}
 
 struct WorkspaceSession {
     account_sub: String,
@@ -429,6 +447,15 @@ impl GoogleLogin {
             .map(|p| p.sub.clone())
             .ok_or_else(|| "Silakan masuk ke Flowmingo terlebih dahulu.".to_owned())
     }
+
+    pub(crate) async fn account_email(&self) -> Result<String, String> {
+        self.profile
+            .lock()
+            .await
+            .as_ref()
+            .map(|p| p.email.clone())
+            .ok_or_else(|| "Silakan masuk ke Flowmingo terlebih dahulu.".to_owned())
+    }
 }
 
 pub(crate) fn drive_file_id(input: &str) -> Result<String, String> {
@@ -441,6 +468,35 @@ pub(crate) fn drive_file_id(input: &str) -> Result<String, String> {
         return Err("ID file Google Drive tidak valid.".into());
     }
     Ok(id.to_owned())
+}
+
+pub(crate) fn parse_drive_file_link(input: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    if let Ok(url) = Url::parse(trimmed) {
+        if url.scheme() != "https" {
+            return Err("Gunakan tautan HTTPS Google Drive.".into());
+        }
+        if url.origin().ascii_serialization() == "https://drive.google.com" {
+            let segments = url
+                .path_segments()
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            let extracted = if segments.len() >= 3 && segments[0] == "file" && segments[1] == "d" {
+                segments[2].to_owned()
+            } else if url.path() == "/open" {
+                url.query_pairs()
+                    .find(|(k, _)| k == "id")
+                    .map(|(_, v)| v.into_owned())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            return drive_file_id(&extracted);
+        }
+        return Err("Gunakan tautan file drive.google.com atau ID file Google Drive.".into());
+    }
+    drive_file_id(trimmed)
 }
 
 async fn find_files(http: &Client, token: &str, query: &str) -> Result<Vec<DriveFileRef>, String> {
@@ -713,18 +769,25 @@ pub async fn google_login(
     app: AppHandle,
     login: State<'_, GoogleLogin>,
     drive: Option<bool>,
+    shared_access: Option<bool>,
 ) -> Result<GoogleProfile, String> {
     let _lock = login
         .signing_in
         .try_lock()
         .map_err(|_| "Proses login Google sedang berjalan.".to_owned())?;
     let needs_drive = drive.unwrap_or(true);
+    let wants_shared = shared_access.unwrap_or(false);
+    let required_scope = if wants_shared {
+        SHARED_DRIVE_SCOPE
+    } else {
+        DRIVE_SCOPE
+    };
     let scope = if needs_drive {
-        format!("openid email profile {DRIVE_SCOPE}")
+        format!("openid email profile {required_scope}")
     } else {
         "openid email profile".to_owned()
     };
-    let force_consent = login.profile.lock().await.is_some();
+    let force_consent = wants_shared || login.profile.lock().await.is_some();
     let token = google_authorize(&app, &scope, force_consent).await?;
     let http = http_client()?;
     let access = token["access_token"]
@@ -746,7 +809,7 @@ pub async fn google_login(
             .as_str()
             .unwrap_or_default()
             .split_whitespace()
-            .any(|s| s == DRIVE_SCOPE)
+            .any(|s| s == DRIVE_SCOPE || s == SHARED_DRIVE_SCOPE)
     {
         return Err(
             "Izin Google Drive ditolak. Masuk lagi dan centang izin akses file aplikasi Drive."
@@ -792,6 +855,7 @@ pub async fn google_logout(
     *cloud.0.lock().await = None;
     Ok(())
 }
+
 
 #[tauri::command]
 pub async fn drive_load_workspace(
@@ -886,6 +950,454 @@ pub async fn drive_save_workspace(
     Ok(())
 }
 
+fn now_epoch_secs() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("ts-{secs}")
+}
+
+pub(crate) fn validate_shared_wiki_snapshot(data: &Value) -> Result<Value, String> {
+    if data["format"] != WIKI_SHARE_FORMAT {
+        return Err("File Google Drive ini bukan snapshot Wiki Flowmingo yang didukung.".into());
+    }
+    let wikis = data["wikis"]
+        .as_array()
+        .ok_or("Snapshot Wiki Flowmingo tidak memiliki daftar halaman wiki.")?;
+    let valid_wikis: Vec<Value> = wikis
+        .iter()
+        .filter_map(|w| {
+            let slug = w["slug"].as_str()?.trim();
+            let title = w["title"].as_str()?.trim();
+            if slug.is_empty() || title.is_empty() {
+                return None;
+            }
+            let content = w["content"].as_str().unwrap_or("").to_owned();
+            let tags: Vec<String> = w["tags"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.as_str().map(|s| s.trim().to_owned()))
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let updated_at = w["updatedAt"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(now_epoch_secs);
+            Some(json!({
+                "slug": slug,
+                "title": title,
+                "content": content,
+                "tags": tags,
+                "source": "user",
+                "updatedAt": updated_at,
+            }))
+        })
+        .collect();
+    if valid_wikis.is_empty() {
+        return Err("Snapshot Wiki Flowmingo kosong atau tidak berisi halaman wiki yang valid.".into());
+    }
+    Ok(json!({
+        "format": WIKI_SHARE_FORMAT,
+        "ownerEmail": data["ownerEmail"].as_str().unwrap_or(""),
+        "updatedAt": data["updatedAt"].as_str().unwrap_or(""),
+        "wikis": valid_wikis,
+    }))
+}
+
+async fn load_wiki_shares(
+    http: &Client,
+    token: &str,
+) -> Result<(Option<PrivateDriveFile>, Vec<WikiSharePairing>), String> {
+    let file = private_file(http, token, WIKI_SHARES_TAG).await?;
+    let pairings = if let Some(ref f) = file {
+        serde_json::from_value::<Vec<WikiSharePairing>>(f.data["pairings"].clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok((file, pairings))
+}
+
+async fn save_wiki_shares(
+    http: &Client,
+    token: &str,
+    file: Option<PrivateDriveFile>,
+    pairings: &[WikiSharePairing],
+) -> Result<(), String> {
+    let data = json!({
+        "format": "flowmingo-wiki-shares-v1",
+        "pairings": pairings,
+    });
+    let _ = save_private_file(
+        http,
+        token,
+        WIKI_SHARES_TAG,
+        WIKI_SHARES_FILE_NAME,
+        file,
+        &data,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn recipient_permissions(
+    http: &Client,
+    token: &str,
+    id: &str,
+    email: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let mut page = None;
+    let mut matches = Vec::new();
+    loop {
+        let request = http
+            .get(format!("{FILES}/{id}/permissions"))
+            .bearer_auth(token)
+            .query(&[(
+                "fields",
+                "nextPageToken,permissions(id,type,role,emailAddress)",
+            )]);
+        let request = match &page {
+            Some(page) => request.query(&[("pageToken", page)]),
+            None => request,
+        };
+        let response = request
+            .send()
+            .await
+            .map_err(|_| "Gagal memeriksa izin berbagi Google Drive.".to_owned())?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Err("File Wiki bersama tidak ditemukan di Google Drive Anda.".into());
+        }
+        let data: Value = read_json(response, 100_000).await?;
+        for permission in data["permissions"].as_array().into_iter().flatten() {
+            if permission["type"] == "user"
+                && matches!(permission["role"].as_str(), Some("reader" | "writer"))
+                && permission["emailAddress"]
+                    .as_str()
+                    .is_some_and(|address| address.eq_ignore_ascii_case(email))
+            {
+                if let Some(pid) = permission["id"].as_str() {
+                    matches.push((
+                        pid.to_owned(),
+                        permission["role"].as_str().unwrap_or_default().to_owned(),
+                    ));
+                }
+            }
+        }
+        page = data["nextPageToken"].as_str().map(str::to_owned);
+        if page.is_none() {
+            return Ok(matches);
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn drive_list_wiki_shares(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+    writes: State<'_, DriveWrites>,
+) -> Result<Vec<WikiSharePairing>, String> {
+    let _guard = writes.0.lock().await;
+    let token = login.drive_token(&app).await?;
+    let http = http_client()?;
+    let (_, pairings) = load_wiki_shares(&http, &token).await?;
+    Ok(pairings)
+}
+
+#[tauri::command]
+pub async fn drive_share_wikis(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+    writes: State<'_, DriveWrites>,
+    email: String,
+    role: Option<String>,
+    wikis: Value,
+) -> Result<Value, String> {
+    let _guard = writes.0.lock().await;
+    let email = email.trim().to_lowercase();
+    let sender = login.account_email().await?;
+    if email == sender
+        || email.len() > 254
+        || !email.split_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty()
+                && domain.contains('.')
+                && !domain.contains('@')
+                && !email.chars().any(char::is_whitespace)
+        })
+    {
+        return Err("Masukkan alamat email akun Google penerima yang valid (bukan akun Anda sendiri).".into());
+    }
+    let drive_role = match role.as_deref().unwrap_or("writer") {
+        "reader" => "reader",
+        _ => "writer",
+    };
+    let wiki_arr = wikis
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+        .ok_or("Pilih minimal satu halaman Wiki untuk dibagikan.")?;
+    let wiki_slugs: Vec<String> = wiki_arr
+        .iter()
+        .filter_map(|w| w["slug"].as_str().map(str::to_owned))
+        .collect();
+    if wiki_slugs.is_empty() {
+        return Err("Pilih minimal satu halaman Wiki yang valid.".into());
+    }
+
+    let token = login.drive_token(&app).await?;
+    let http = http_client()?;
+    let (shares_file, mut pairings) = load_wiki_shares(&http, &token).await?;
+    let previous = pairings.iter().find(|p| p.email == email).cloned();
+
+    let updated_at = now_epoch_secs();
+    let snapshot = json!({
+        "format": WIKI_SHARE_FORMAT,
+        "ownerEmail": sender,
+        "updatedAt": updated_at,
+        "wikis": wiki_arr,
+    });
+    let content = serde_json::to_vec(&snapshot)
+        .map_err(|_| "Gagal mengenkode snapshot Wiki bersama.".to_owned())?;
+    if content.len() > WORKSPACE_LIMIT {
+        return Err("Ukuran Wiki bersama melebihi batas 24 MiB.".into());
+    }
+
+    let key = format!("{:x}", Sha256::digest(email.as_bytes()));
+    let mut metadata = json!({
+        "name": SHARED_WIKI_FILE_NAME,
+        "mimeType": "application/json",
+        "writersCanShare": false,
+        "appProperties": { "flowmingoWikiShare": key }
+    });
+    let (method, endpoint) = match previous.as_ref() {
+        Some(prev) => (Method::PATCH, format!("{UPLOAD}/{}", drive_file_id(&prev.file_id)?)),
+        None => {
+            metadata["parents"] = json!([root_folder(&http, &token).await?]);
+            (Method::POST, UPLOAD.to_owned())
+        }
+    };
+    let file_id = upload_json(&http, &token, method, &endpoint, &metadata, &content, None).await?;
+
+    let existing_perms = recipient_permissions(&http, &token, &file_id, &email).await?;
+    if existing_perms.is_empty() {
+        let resp = http
+            .post(format!("{FILES}/{file_id}/permissions"))
+            .bearer_auth(&token)
+            .query(&[("fields", "id"), ("sendNotificationEmail", "false")])
+            .json(&json!({ "type": "user", "role": drive_role, "emailAddress": email }))
+            .send()
+            .await
+            .map_err(|_| "Gagal memberikan akses berbagi Google Drive.".to_owned())?;
+        let resp = if resp.status() == StatusCode::BAD_REQUEST {
+            http.post(format!("{FILES}/{file_id}/permissions"))
+                .bearer_auth(&token)
+                .query(&[("fields", "id"), ("sendNotificationEmail", "true")])
+                .json(&json!({ "type": "user", "role": drive_role, "emailAddress": email }))
+                .send()
+                .await
+                .map_err(|_| "Gagal memberikan akses berbagi Google Drive.".to_owned())?
+        } else {
+            resp
+        };
+        let _: Value = read_json(resp, 32_000).await?;
+    } else {
+        for (perm_id, cur_role) in existing_perms {
+            if cur_role == drive_role {
+                continue;
+            }
+            let mut url = Url::parse(&format!("{FILES}/{file_id}/permissions"))
+                .map_err(|e| e.to_string())?;
+            url.path_segments_mut()
+                .map_err(|_| "URL izin Drive tidak valid.".to_owned())?
+                .push(&perm_id);
+            let resp = http
+                .patch(url)
+                .bearer_auth(&token)
+                .json(&json!({ "role": drive_role }))
+                .send()
+                .await
+                .map_err(|_| "Gagal memperbarui peran izin berbagi Drive.".to_owned())?;
+            let _: Value = read_json(resp, 32_000).await?;
+        }
+    }
+
+    let pairing = WikiSharePairing {
+        email: email.clone(),
+        role: drive_role.to_owned(),
+        wiki_slugs,
+        file_id: file_id.clone(),
+        updated_at,
+    };
+    pairings.retain(|p| p.email != email);
+    pairings.push(pairing.clone());
+    pairings.sort_by(|a, b| a.email.cmp(&b.email));
+    save_wiki_shares(&http, &token, shares_file, &pairings).await?;
+
+    Ok(json!({
+        "pairing": pairing,
+        "link": format!("https://drive.google.com/file/d/{file_id}/view"),
+    }))
+}
+
+#[tauri::command]
+pub async fn drive_revoke_wiki_share(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+    writes: State<'_, DriveWrites>,
+    email: String,
+) -> Result<(), String> {
+    let _guard = writes.0.lock().await;
+    let email = email.trim().to_lowercase();
+    let token = login.drive_token(&app).await?;
+    let http = http_client()?;
+    let (shares_file, mut pairings) = load_wiki_shares(&http, &token).await?;
+    let pairing = pairings
+        .iter()
+        .find(|p| p.email == email)
+        .ok_or("Akses berbagi Wiki untuk email ini tidak ditemukan.")?;
+    let id = drive_file_id(&pairing.file_id)?;
+
+    let check_resp = http
+        .get(format!("{FILES}/{id}"))
+        .bearer_auth(&token)
+        .query(&[("fields", "id")])
+        .send()
+        .await
+        .map_err(|_| "Gagal memeriksa file Wiki bersama.".to_owned())?;
+    if check_resp.status() != StatusCode::NOT_FOUND {
+        let _: DriveFileRef = read_json(check_resp, 32_000).await?;
+        let base_url = Url::parse(&format!("{FILES}/{id}/permissions"))
+            .map_err(|e| e.to_string())?;
+        for (perm_id, _) in recipient_permissions(&http, &token, &id, &email).await? {
+            let mut url = base_url.clone();
+            url.path_segments_mut()
+                .map_err(|_| "URL izin Drive tidak valid.".to_owned())?
+                .push(&perm_id);
+            let del = http
+                .delete(url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| "Gagal mencabut izin akses Drive.".to_owned())?;
+            if del.status() != StatusCode::NOT_FOUND && !del.status().is_success() {
+                return Err(format!(
+                    "Gagal mencabut izin akses Drive (HTTP {}).",
+                    del.status()
+                ));
+            }
+        }
+    }
+
+    pairings.retain(|p| p.email != email);
+    save_wiki_shares(&http, &token, shares_file, &pairings).await
+}
+
+#[tauri::command]
+pub async fn drive_read_shared_wikis(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+    link: String,
+) -> Result<Value, String> {
+    let token = login.drive_token(&app).await?;
+    let id = parse_drive_file_link(&link)?;
+    let http = http_client()?;
+    let resp = http
+        .get(format!("{FILES}/{id}"))
+        .bearer_auth(&token)
+        .query(&[("alt", "media")])
+        .send()
+        .await
+        .map_err(|_| "Gagal membaca file Wiki bersama dari Google Drive.".to_owned())?;
+    if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::NOT_FOUND {
+        return Err(
+            "DRIVE_FILE_ACCESS: Google Drive belum mengizinkan Flowmingo membaca file bersama ini. Klik 'Izinkan Akses File Drive' lalu coba lagi."
+                .into(),
+        );
+    }
+    let bytes = read_body(resp, WORKSPACE_LIMIT).await?;
+    let raw: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "File Wiki bersama bukan JSON yang valid.".to_owned())?;
+    let mut validated = validate_shared_wiki_snapshot(&raw)?;
+    validated["fileId"] = json!(id);
+    validated["link"] = json!(format!("https://drive.google.com/file/d/{id}/view"));
+    Ok(validated)
+}
+
+#[tauri::command]
+pub async fn drive_push_shared_wikis(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+    link: String,
+    wikis: Value,
+) -> Result<Value, String> {
+    let token = login.drive_token(&app).await?;
+    let id = parse_drive_file_link(&link)?;
+    let sender = login.account_email().await?;
+    let wiki_arr = wikis
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+        .ok_or("Daftar Wiki yang akan dikirim kosong.")?;
+    let http = http_client()?;
+
+    let existing_resp = http
+        .get(format!("{FILES}/{id}"))
+        .bearer_auth(&token)
+        .query(&[("alt", "media")])
+        .send()
+        .await
+        .map_err(|_| "Gagal membaca file Wiki bersama sebelum memperbarui.".to_owned())?;
+    if existing_resp.status() == StatusCode::FORBIDDEN || existing_resp.status() == StatusCode::NOT_FOUND {
+        return Err(
+            "DRIVE_FILE_ACCESS: Tidak memiliki izin menulis ke file Wiki bersama ini.".into(),
+        );
+    }
+    let etag = existing_resp.headers().get(reqwest::header::ETAG).cloned();
+    let existing_bytes = read_body(existing_resp, WORKSPACE_LIMIT).await?;
+    let existing_json: Value = serde_json::from_slice(&existing_bytes)
+        .map_err(|_| "File Wiki bersama bukan JSON yang valid.".to_owned())?;
+    let owner_email = existing_json["ownerEmail"]
+        .as_str()
+        .unwrap_or(&sender)
+        .to_owned();
+
+    let updated_at = now_epoch_secs();
+    let payload = json!({
+        "format": WIKI_SHARE_FORMAT,
+        "ownerEmail": owner_email,
+        "lastEditedBy": sender,
+        "updatedAt": updated_at,
+        "wikis": wiki_arr,
+    });
+    let body = serde_json::to_vec(&payload)
+        .map_err(|_| "Gagal mengenkode Wiki bersama.".to_owned())?;
+    if body.len() > WORKSPACE_LIMIT {
+        return Err("Ukuran Wiki bersama melebihi batas 24 MiB.".into());
+    }
+
+    let req = http
+        .patch(format!("{UPLOAD}/{id}"))
+        .bearer_auth(&token)
+        .query(&[("uploadType", "media"), ("fields", "id")])
+        .header("Content-Type", "application/json");
+    let req = if let Some(etag) = etag {
+        req.header(reqwest::header::IF_MATCH, etag)
+    } else {
+        req
+    };
+    let resp = req
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "Gagal menyimpan pembaruan Wiki bersama ke Drive.".to_owned())?;
+    if resp.status() == StatusCode::PRECONDITION_FAILED {
+        return Err("File Wiki bersama baru saja diubah orang lain. Muat ulang tautan sebelum mengirim perubahan.".into());
+    }
+    let _: DriveFileRef = read_json(resp, 32_000).await?;
+    Ok(json!({ "fileId": id, "updatedAt": updated_at }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,5 +1460,40 @@ mod tests {
             "12345678...tent.com"
         );
         assert_eq!(mask_client_id("short"), "short");
+    }
+
+    #[test]
+    fn parse_drive_file_link_extracts_id_from_urls_and_raw_ids() {
+        assert_eq!(
+            parse_drive_file_link("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing").unwrap(),
+            "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        );
+        assert_eq!(
+            parse_drive_file_link("https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz").unwrap(),
+            "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        );
+        assert_eq!(
+            parse_drive_file_link("1AbCdEfGhIjKlMnOpQrStUvWxYz").unwrap(),
+            "1AbCdEfGhIjKlMnOpQrStUvWxYz"
+        );
+        assert!(parse_drive_file_link("http://drive.google.com/file/d/12345678/view").is_err());
+        assert!(parse_drive_file_link("https://example.com/file/12345678").is_err());
+    }
+
+    #[test]
+    fn validate_shared_wiki_snapshot_accepts_v1_and_rejects_invalid() {
+        let ok = json!({
+            "format": "flowmingo-wiki-share-v1",
+            "ownerEmail": "owner@example.com",
+            "updatedAt": "ts-100",
+            "wikis": [
+                { "slug": "welcome", "title": "Welcome", "content": "Halo [[link]]", "tags": ["intro"] }
+            ]
+        });
+        let parsed = validate_shared_wiki_snapshot(&ok).expect("valid snapshot");
+        assert_eq!(parsed["wikis"].as_array().unwrap().len(), 1);
+
+        let bad = json!({ "format": "wrong", "wikis": [] });
+        assert!(validate_shared_wiki_snapshot(&bad).is_err());
     }
 }

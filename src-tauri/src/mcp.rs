@@ -158,6 +158,9 @@ pub fn normalize_workspace_state(mut val: Value) -> Value {
     if !obj.contains_key("wikis") || !obj["wikis"].is_array() {
         obj.insert("wikis".to_owned(), json!([]));
     }
+    if !obj.contains_key("skills") || !obj["skills"].is_array() {
+        obj.insert("skills".to_owned(), json!([]));
+    }
     if !obj.contains_key("mcpLogs") || !obj["mcpLogs"].is_array() {
         obj.insert("mcpLogs".to_owned(), json!([]));
     }
@@ -368,8 +371,39 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "get_graph",
-            "description": "Ambil graf hubungan antar fitur, modul, dan [[Wikilink]] di proyek.",
+            "description": "Ambil graf hubungan antar fitur, modul, skill, dan [[Wikilink]] di proyek.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "list_skills",
+            "description": "Daftar ringkas seluruh Skill (SKILL.md) proyek beserta trigger dan deskripsinya (progressive disclosure).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "get_skill",
+            "description": "Baca instruksi lengkap SKILL.md berdasarkan id atau nama skill.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": { "id": { "type": "string" } }
+            }
+        },
+        {
+            "name": "upsert_skill",
+            "description": "Buat atau perbarui Skill (SKILL.md) proyek agar dapat dipakai semua coding agent.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name", "instructions"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "description": { "type": "string" },
+                    "triggers": { "type": "array", "items": { "type": "string" } },
+                    "instructions": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "linkedModules": { "type": "array", "items": { "type": "string" } }
+                }
+            }
         }
     ])
 }
@@ -537,6 +571,47 @@ fn upsert_wiki_in_state(state: &mut Value, args: &Value) -> Value {
         wikis.push(page.clone());
     }
     page
+}
+
+fn upsert_skill_in_state(state: &mut Value, args: &Value) -> Value {
+    let name = args["name"].as_str().unwrap_or("skill-baru").trim();
+    let id = args["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(slugify)
+        .unwrap_or_else(|| slugify(name));
+    let description = args["description"].as_str().unwrap_or("").trim().to_owned();
+    let instructions = args["instructions"].as_str().unwrap_or("").to_owned();
+    let str_vec = |key: &str| {
+        args[key]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.trim().to_owned()))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let skill = json!({
+        "id": id,
+        "name": name,
+        "description": description,
+        "triggers": str_vec("triggers"),
+        "instructions": instructions,
+        "tags": str_vec("tags"),
+        "linkedModules": str_vec("linkedModules"),
+        "source": "mcp",
+        "updatedAt": now_iso_stamp(),
+    });
+    let skills = state["skills"].as_array_mut().expect("skills array");
+    if let Some(existing) = skills.iter_mut().find(|s| s["id"].as_str() == Some(id.as_str())) {
+        *existing = skill.clone();
+    } else {
+        skills.push(skill.clone());
+    }
+    skill
 }
 
 fn execute_tool(name: &str, args: &Value, state: &mut Value) -> Result<(Value, bool), String> {
@@ -707,6 +782,43 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> Result<(Value, b
             Ok((page, true))
         }
         "get_graph" => Ok((build_graph_payload(state), false)),
+        "list_skills" => {
+            let summaries: Vec<Value> = state["skills"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| {
+                    json!({
+                        "id": s["id"],
+                        "name": s["name"],
+                        "description": s["description"],
+                        "triggers": s["triggers"],
+                        "tags": s["tags"],
+                        "linkedModules": s["linkedModules"],
+                    })
+                })
+                .collect();
+            Ok((json!({ "total": summaries.len(), "skills": summaries }), false))
+        }
+        "get_skill" => {
+            let needle = slugify(args["id"].as_str().unwrap_or(""));
+            let skills = state["skills"].as_array().cloned().unwrap_or_default();
+            let found = skills
+                .into_iter()
+                .find(|s| s["id"].as_str() == Some(needle.as_str()))
+                .ok_or_else(|| format!("Skill '{needle}' tidak ditemukan."))?;
+            Ok((found, false))
+        }
+        "upsert_skill" => {
+            let name = args["name"].as_str().unwrap_or("").trim();
+            if name.is_empty() {
+                return Err("Parameter 'name' wajib diisi.".to_owned());
+            }
+            let skill = upsert_skill_in_state(state, args);
+            append_mcp_log(state, "upsert_skill", format!("Skill '{}'", name));
+            Ok((skill, true))
+        }
         _ => Err(format!("Tool MCP tidak dikenal: {name}")),
     }
 }
@@ -785,6 +897,7 @@ pub fn handle_mcp_jsonrpc(req: &Value, state: &mut Value) -> (Option<Value>, boo
                 "resources": [
                     { "uri": "flowmingo://features", "name": "Daftar Fitur Proyek", "mimeType": "application/json" },
                     { "uri": "flowmingo://wiki", "name": "Semua Halaman Wiki", "mimeType": "application/json" },
+                    { "uri": "flowmingo://skills", "name": "Semua Skill Proyek (SKILL.md)", "mimeType": "application/json" },
                     { "uri": "flowmingo://graph", "name": "Knowledge Graph Fitur & Wiki", "mimeType": "application/json" }
                 ]
             }
@@ -794,6 +907,7 @@ pub fn handle_mcp_jsonrpc(req: &Value, state: &mut Value) -> (Option<Value>, boo
             let payload = match uri {
                 "flowmingo://features" => state["features"].clone(),
                 "flowmingo://wiki" => state["wikis"].clone(),
+                "flowmingo://skills" => state["skills"].clone(),
                 "flowmingo://graph" => build_graph_payload(state),
                 _ => {
                     return (
@@ -1162,5 +1276,53 @@ mod tests {
                 && e["target"] == "feature:refresh-token"
                 && e["kind"] == "hierarchy"
         }));
+    }
+
+    #[test]
+    fn mcp_upsert_list_and_get_skill_progressive_disclosure() {
+        let mut state = normalize_workspace_state(json!({}));
+        let upsert_req = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_skill",
+                "arguments": {
+                    "name": "rust-safety",
+                    "description": "Aturan keamanan Rust",
+                    "triggers": ["audit rust"],
+                    "instructions": "## Langkah\n1. Cek unwrap()",
+                    "tags": ["rust"]
+                }
+            }
+        });
+        let (_, mutated) = handle_mcp_jsonrpc(&upsert_req, &mut state);
+        assert!(mutated);
+
+        let list_req = json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": { "name": "list_skills", "arguments": {} }
+        });
+        let (list_resp, _) = handle_mcp_jsonrpc(&list_req, &mut state);
+        let skills = list_resp.unwrap()["result"]["structuredContent"]["skills"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(skills.len(), 1);
+        assert!(skills[0].get("instructions").is_none());
+
+        let get_req = json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": { "name": "get_skill", "arguments": { "id": "rust-safety" } }
+        });
+        let (get_resp, _) = handle_mcp_jsonrpc(&get_req, &mut state);
+        assert_eq!(
+            get_resp.unwrap()["result"]["structuredContent"]["instructions"],
+            "## Langkah\n1. Cek unwrap()"
+        );
     }
 }

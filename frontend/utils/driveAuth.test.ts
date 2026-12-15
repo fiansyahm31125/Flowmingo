@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInitialState } from './flowmingo';
 import {
   isDriveConflictError,
+  parseDriveLinkId,
   resolveInitialDriveWorkspace,
 } from './driveAuth';
 
@@ -46,5 +47,20 @@ describe('driveAuth helpers', () => {
     ).toBe(true);
     expect(isDriveConflictError('HTTP 412 PRECONDITION_FAILED')).toBe(true);
     expect(isDriveConflictError('Network timeout')).toBe(false);
+  });
+
+  it('extracts Google Drive file IDs from share links and raw IDs', () => {
+    expect(
+      parseDriveLinkId(
+        'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing',
+      ),
+    ).toBe('1AbCdEfGhIjKlMnOpQrStUvWxYz');
+    expect(
+      parseDriveLinkId('https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz'),
+    ).toBe('1AbCdEfGhIjKlMnOpQrStUvWxYz');
+    expect(parseDriveLinkId('1AbCdEfGhIjKlMnOpQrStUvWxYz')).toBe(
+      '1AbCdEfGhIjKlMnOpQrStUvWxYz',
+    );
+    expect(parseDriveLinkId('https://example.com/file/12345678')).toBeNull();
   });
 });

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AlertTriangle, KeyRound, RefreshCw, UploadCloud, X } from 'lucide-react';
+import { CommandPalette } from './components/CommandPalette';
 import { FeaturesView } from './components/FeaturesView';
 import { FlamingoLogo } from './components/FlamingoLogo';
 import { GraphView } from './components/GraphView';
 import { McpConnectView } from './components/McpConnectView';
+import { SkillsView } from './components/SkillsView';
 import { TopBar } from './components/TopBar';
 import { type AppUpdateState, UpdateDialog, useAppUpdate } from './components/UpdateNotice';
+import { WikiShareModal } from './components/WikiShareModal';
 import { WikiView } from './components/WikiView';
 import { WindowTitleControls } from './components/WindowTitleControls';
 import type {
@@ -19,12 +22,18 @@ import type {
   FlowmingoWorkspaceState,
   GoogleAccountProfile,
   McpServerStatus,
+  SavedProjectSnapshot,
+  WikiPage,
 } from './types/flowmingo';
 import {
   backupBeforeUpdate,
+  copyToClipboard,
+  exportObsidianVaultFolder,
   getMcpStatus,
+  importObsidianVaultFolder,
   isDesktopRuntime,
   loadPersistedState,
+  pickProjectFolder,
   savePersistedState,
   subscribeWorkspaceUpdates,
 } from './utils/desktop';
@@ -40,6 +49,10 @@ import {
   signOutGoogleDrive,
 } from './utils/driveAuth';
 import { createInitialState, wouldCreateCycle } from './utils/flowmingo';
+import {
+  buildAgentsMdMarkdown,
+  buildSprintSummaryMarkdown,
+} from './utils/generators';
 import { slugify } from './utils/graph';
 
 interface AppProps {
@@ -84,6 +97,8 @@ export default function App({
   const [oauthClientSecret, setOauthClientSecret] = useState('');
   const [oauthFormError, setOauthFormError] = useState('');
   const [oauthSaving, setOauthSaving] = useState(false);
+  const [wikiShareOpen, setWikiShareOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('features');
   const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
@@ -206,6 +221,17 @@ export default function App({
 
   const internalUpdater = useAppUpdate(handleBeforeUpdateInstall);
   const updater = externalUpdater ?? internalUpdater;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const announce = useCallback((message: string) => {
     setAnnouncement(message);
@@ -435,6 +461,185 @@ export default function App({
     announce('Halaman wiki dihapus');
   };
 
+  const handleUpsertSkill = (input: {
+    id?: string;
+    name: string;
+    description: string;
+    triggers: string[];
+    instructions: string;
+    tags: string[];
+    linkedModules: string[];
+  }): string => {
+    const id = input.id ? slugify(input.id) : slugify(input.name);
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const exists = prev.skills.some((s) => s.id === id);
+      const nextSkill = {
+        id,
+        name: input.name.trim() || id,
+        description: input.description,
+        triggers: input.triggers,
+        instructions: input.instructions,
+        tags: input.tags,
+        linkedModules: input.linkedModules,
+        source: 'user' as const,
+        updatedAt: now,
+      };
+      return {
+        ...prev,
+        skills: exists
+          ? prev.skills.map((s) => (s.id === id ? { ...s, ...nextSkill } : s))
+          : [nextSkill, ...prev.skills],
+      };
+    });
+    return id;
+  };
+
+  const handleDeleteSkill = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      skills: prev.skills.filter((s) => s.id !== id),
+    }));
+    announce('Skill dihapus');
+  };
+
+  const handleImportSharedWikis = (pages: WikiPage[]) => {
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const bySlug = new Map(prev.wikis.map((w) => [w.slug, w]));
+      for (const page of pages) {
+        const slug = slugify(page.slug || page.title);
+        bySlug.set(slug, { ...page, slug, updatedAt: page.updatedAt || now });
+      }
+      return { ...prev, wikis: [...bySlug.values()] };
+    });
+    if (pages[0]) {
+      setSelectedWikiSlug(slugify(pages[0].slug || pages[0].title));
+      setActiveTab('wiki');
+    }
+    announce(`${pages.length} halaman wiki diimpor`);
+  };
+
+  const handleImportObsidianVault = async () => {
+    if (!desktop) {
+      announce('Impor folder Obsidian Vault tersedia pada aplikasi desktop');
+      return;
+    }
+    try {
+      const dir = await pickProjectFolder();
+      if (!dir) return;
+      const imported = await importObsidianVaultFolder(dir);
+      if (imported.length === 0) {
+        announce('Tidak ada file .md yang ditemukan di folder tersebut');
+        return;
+      }
+      handleImportSharedWikis(imported);
+    } catch (err) {
+      announce(`Gagal impor Obsidian Vault: ${String(err)}`);
+    }
+  };
+
+  const handleExportObsidianVault = async () => {
+    if (!desktop) {
+      announce('Ekspor folder Obsidian Vault tersedia pada aplikasi desktop');
+      return;
+    }
+    try {
+      const dir = await pickProjectFolder();
+      if (!dir) return;
+      const count = await exportObsidianVaultFolder(dir, state.wikis);
+      announce(`${count} halaman Wiki diekspor ke folder Obsidian`);
+    } catch (err) {
+      announce(`Gagal ekspor Obsidian Vault: ${String(err)}`);
+    }
+  };
+
+  const handleSwitchProject = (projectId: string) => {
+    setState((prev) => {
+      const list = prev.savedProjects ?? [];
+      const target = list.find((p) => p.id === projectId);
+      if (!target) return prev;
+      const currentSnapshot: SavedProjectSnapshot = {
+        id: slugify(prev.projectName),
+        projectName: prev.projectName,
+        rootPath: prev.rootPath,
+        selectedAgent: prev.selectedAgent,
+        features: prev.features,
+        wikis: prev.wikis,
+        skills: prev.skills,
+        mcpLogs: prev.mcpLogs,
+        updatedAt: new Date().toISOString(),
+      };
+      const others = list.filter(
+        (p) => p.id !== projectId && p.id !== currentSnapshot.id,
+      );
+      return {
+        projectName: target.projectName,
+        rootPath: target.rootPath,
+        selectedAgent: target.selectedAgent,
+        features: target.features,
+        wikis: target.wikis,
+        skills: target.skills,
+        mcpLogs: target.mcpLogs,
+        savedProjects: [currentSnapshot, ...others],
+      };
+    });
+    setSelectedWikiSlug(null);
+    announce('Berpindah proyek aktif');
+  };
+
+  const handleCreateProject = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setState((prev) => {
+      const currentSnapshot: SavedProjectSnapshot = {
+        id: slugify(prev.projectName),
+        projectName: prev.projectName,
+        rootPath: prev.rootPath,
+        selectedAgent: prev.selectedAgent,
+        features: prev.features,
+        wikis: prev.wikis,
+        skills: prev.skills,
+        mcpLogs: prev.mcpLogs,
+        updatedAt: new Date().toISOString(),
+      };
+      const others = (prev.savedProjects ?? []).filter(
+        (p) => p.id !== currentSnapshot.id && p.id !== slugify(clean),
+      );
+      return {
+        projectName: clean,
+        rootPath: '',
+        selectedAgent: prev.selectedAgent,
+        features: [],
+        wikis: [
+          {
+            slug: 'welcome',
+            title: 'Welcome',
+            content: `# ${clean}\n\nCatatan awal untuk proyek *${clean}*. Tulis tautan [[arsitektur]] untuk membuat halaman wiki baru.\n`,
+            tags: ['welcome'],
+            source: 'user',
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        skills: prev.skills,
+        mcpLogs: [],
+        savedProjects: [currentSnapshot, ...others],
+      };
+    });
+    setSelectedWikiSlug('welcome');
+    announce(`Proyek baru "${clean}" dibuat`);
+  };
+
+  const handleCopySprintSummary = () => {
+    void copyToClipboard(buildSprintSummaryMarkdown(state));
+    announce('Ringkasan progres sprint Markdown disalin ke clipboard');
+  };
+
+  const handleCopyAgentsMd = () => {
+    void copyToClipboard(buildAgentsMdMarkdown(state));
+    announce('AGENTS.md proyek disalin ke clipboard');
+  };
+
   const handleOpenWikiForFeature = (feat: FeatureItem) => {
     const targetSlug = feat.wikiSlug || slugify(feat.title);
     const exists = state.wikis.some((w) => w.slug === targetSlug);
@@ -551,6 +756,11 @@ export default function App({
         driveConnected={driveConnected}
         driveSyncState={driveSyncState}
         accountBusy={accountBusy}
+        skillCount={state.skills.length}
+        savedProjects={state.savedProjects ?? []}
+        onSwitchProject={handleSwitchProject}
+        onCreateProject={handleCreateProject}
+        onOpenCommandPalette={() => setPaletteOpen(true)}
         onSyncDriveNow={() => void performDriveSave(false)}
         onReconnectDrive={() => void handleReconnectOrUpgradeDrive()}
         onConfigureOAuth={
@@ -637,6 +847,8 @@ export default function App({
           <FeaturesView
             projectName={state.projectName}
             features={state.features}
+            wikis={state.wikis}
+            skills={state.skills}
             onAddFeature={handleAddFeature}
             onUpdateFeatureStatus={handleUpdateFeatureStatus}
             onChangeFeatureParent={handleChangeFeatureParent}
@@ -646,6 +858,7 @@ export default function App({
               setFocusedGraphNodeId(`feature:${featureId}`);
               setActiveTab('graph');
             }}
+            onCopySprintSummary={handleCopySprintSummary}
           />
         )}
 
@@ -653,6 +866,7 @@ export default function App({
           <GraphView
             features={state.features}
             wikis={state.wikis}
+            skills={state.skills}
             focusedNodeId={focusedGraphNodeId}
             onSelectNodeId={setFocusedGraphNodeId}
             onOpenWikiSlug={(slug) => {
@@ -686,6 +900,19 @@ export default function App({
               setFocusedGraphNodeId(`wiki:${slug}`);
               setActiveTab('graph');
             }}
+            onOpenShareModal={() => setWikiShareOpen(true)}
+            onImportObsidianVault={() => void handleImportObsidianVault()}
+            onExportObsidianVault={() => void handleExportObsidianVault()}
+          />
+        )}
+
+        {activeTab === 'skills' && (
+          <SkillsView
+            workspaceState={state}
+            skills={state.skills}
+            onUpsertSkill={handleUpsertSkill}
+            onDeleteSkill={handleDeleteSkill}
+            onAnnounce={announce}
           />
         )}
 
@@ -801,6 +1028,38 @@ export default function App({
           </form>
         </div>
       )}
+
+      {wikiShareOpen && (
+        <WikiShareModal
+          wikis={state.wikis}
+          activeSlug={selectedWikiSlug}
+          driveConnected={driveConnected}
+          onConnectDrive={handleReconnectOrUpgradeDrive}
+          onImportSharedWikis={handleImportSharedWikis}
+          onClose={() => setWikiShareOpen(false)}
+          onAnnounce={announce}
+        />
+      )}
+
+      <CommandPalette
+        open={paletteOpen}
+        features={state.features}
+        wikis={state.wikis}
+        skills={state.skills}
+        onClose={() => setPaletteOpen(false)}
+        onSelectFeature={(id) => {
+          setFocusedGraphNodeId(`feature:${id}`);
+          setActiveTab('features');
+        }}
+        onSelectWiki={(slug) => {
+          setSelectedWikiSlug(slug);
+          setActiveTab('wiki');
+        }}
+        onSelectSkill={() => setActiveTab('skills')}
+        onOpenShareWiki={() => setWikiShareOpen(true)}
+        onCopySprintSummary={handleCopySprintSummary}
+        onCopyAgentsMd={handleCopyAgentsMd}
+      />
 
       {!externalUpdater && <UpdateDialog updater={updater} />}
 

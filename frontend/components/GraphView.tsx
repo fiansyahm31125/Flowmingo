@@ -11,13 +11,19 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { FeatureItem, FeatureStatus, WikiPage } from '../types/flowmingo';
+import type {
+  FeatureItem,
+  FeatureStatus,
+  SkillItem,
+  WikiPage,
+} from '../types/flowmingo';
 import { nextFeatureStatus } from '../utils/flowmingo';
 import { buildKnowledgeGraph, type GraphNode } from '../utils/graph';
 
 interface GraphViewProps {
   features: FeatureItem[];
   wikis: WikiPage[];
+  skills?: SkillItem[];
   focusedNodeId: string | null;
   onSelectNodeId: (id: string | null) => void;
   onOpenWikiSlug: (slug: string) => void;
@@ -29,6 +35,9 @@ interface GraphViewProps {
 function getNodeColor(node: GraphNode): { fill: string; stroke: string; text: string } {
   if (node.kind === 'module') {
     return { fill: '#4C1D95', stroke: '#A78BFA', text: '#EDE9FE' };
+  }
+  if (node.kind === 'skill') {
+    return { fill: '#78350F', stroke: '#F59E0B', text: '#FEF3C7' };
   }
   if (node.kind === 'wiki') {
     if (node.unresolved) {
@@ -48,6 +57,7 @@ function getNodeColor(node: GraphNode): { fill: string; stroke: string; text: st
 export function GraphView({
   features,
   wikis,
+  skills = [],
   focusedNodeId,
   onSelectNodeId,
   onOpenWikiSlug,
@@ -58,6 +68,7 @@ export function GraphView({
   const [showFeatures, setShowFeatures] = useState(true);
   const [showWikis, setShowWikis] = useState(true);
   const [showModules, setShowModules] = useState(true);
+  const [showSkills, setShowSkills] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -80,10 +91,12 @@ export function GraphView({
         showFeatures,
         showWikis,
         showModules,
+        showSkills,
+        skills,
         width: 820,
         height: 520,
       }),
-    [features, wikis, showFeatures, showWikis, showModules],
+    [features, wikis, skills, showFeatures, showWikis, showModules, showSkills],
   );
 
   // Clear overrides when graph node set changes drastically
@@ -219,6 +232,18 @@ export function GraphView({
               }`}
             >
               Modul
+            </button>
+            <button
+              type="button"
+              aria-pressed={showSkills}
+              onClick={() => setShowSkills((v) => !v)}
+              className={`px-2.5 py-1 rounded-full border font-label text-label-sm cursor-pointer ${
+                showSkills
+                  ? 'bg-[#78350F] text-[#FEF3C7] border-[#F59E0B]/50'
+                  : 'bg-surface-container-low text-on-surface-variant border-outline'
+              }`}
+            >
+              Skill
             </button>
           </div>
 
@@ -454,6 +479,10 @@ export function GraphView({
               Modul
             </span>
             <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
+              Skill
+            </span>
+            <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-0.5 bg-[#FB923C]" />
               Root → Sub-fitur
             </span>
@@ -485,7 +514,9 @@ export function GraphView({
                       ? selectedNode.unresolved
                         ? 'Wiki Belum Dibuat'
                         : 'Halaman Wiki'
-                      : 'Modul Codebase'}
+                      : selectedNode.kind === 'skill'
+                        ? 'Skill AI (SKILL.md)'
+                        : 'Modul Codebase'}
                 </span>
                 <h2 className="font-title text-title-md text-on-surface">
                   {selectedNode.label}

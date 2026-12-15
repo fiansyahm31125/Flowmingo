@@ -62,6 +62,7 @@ function normalizeState(raw) {
   if (typeof obj.selectedAgent !== 'string') obj.selectedAgent = 'antigravity';
   if (!Array.isArray(obj.features)) obj.features = [];
   if (!Array.isArray(obj.wikis)) obj.wikis = [];
+  if (!Array.isArray(obj.skills)) obj.skills = [];
   if (!Array.isArray(obj.mcpLogs)) obj.mcpLogs = [];
   return obj;
 }
@@ -174,8 +175,39 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_graph',
-    description: 'Ambil graf hubungan antar fitur, modul, dan [[Wikilink]] di proyek.',
+    description: 'Ambil graf hubungan antar fitur, modul, skill, dan [[Wikilink]] di proyek.',
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_skills',
+    description: 'Daftar ringkas seluruh Skill (SKILL.md) proyek beserta trigger dan deskripsinya.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_skill',
+    description: 'Baca instruksi lengkap SKILL.md berdasarkan id atau nama skill.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string' } },
+    },
+  },
+  {
+    name: 'upsert_skill',
+    description: 'Buat atau perbarui Skill (SKILL.md) proyek agar dapat dipakai semua coding agent.',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'instructions'],
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        triggers: { type: 'array', items: { type: 'string' } },
+        instructions: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        linkedModules: { type: 'array', items: { type: 'string' } },
+      },
+    },
   },
 ];
 
@@ -265,6 +297,29 @@ function upsertWiki(state, args) {
   return page;
 }
 
+function upsertSkill(state, args) {
+  const name = String(args?.name || '').trim();
+  if (!name) throw new Error("Parameter 'name' wajib diisi.");
+  const id = args?.id ? slugify(args.id) : slugify(name);
+  const strArr = (val) =>
+    Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : [];
+  const skill = {
+    id,
+    name,
+    description: String(args?.description || '').trim(),
+    triggers: strArr(args?.triggers),
+    instructions: String(args?.instructions || ''),
+    tags: strArr(args?.tags),
+    linkedModules: strArr(args?.linkedModules),
+    source: 'mcp',
+    updatedAt: new Date().toISOString(),
+  };
+  const idx = state.skills.findIndex((s) => s.id === id);
+  if (idx >= 0) state.skills[idx] = skill;
+  else state.skills.push(skill);
+  return skill;
+}
+
 function buildGraph(state) {
   const nodes = [];
   const edges = [];
@@ -311,7 +366,7 @@ function handleLocalJsonRpc(req) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } },
-        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.7' },
+        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.8' },
       },
     };
   }
@@ -397,6 +452,27 @@ function handleLocalJsonRpc(req) {
         mutated = true;
       } else if (tool === 'get_graph') {
         payload = buildGraph(state);
+      } else if (tool === 'list_skills') {
+        payload = {
+          total: state.skills.length,
+          skills: state.skills.map((s) => ({
+            id: s.id,
+            name: s.name,
+            description: s.description,
+            triggers: s.triggers,
+            tags: s.tags,
+            linkedModules: s.linkedModules,
+          })),
+        };
+      } else if (tool === 'get_skill') {
+        const id = slugify(args.id);
+        const found = state.skills.find((s) => s.id === id);
+        if (!found) throw new Error(`Skill '${id}' tidak ditemukan.`);
+        payload = found;
+      } else if (tool === 'upsert_skill') {
+        payload = upsertSkill(state, args);
+        appendLog(state, 'upsert_skill', `Skill '${payload.name}'`);
+        mutated = true;
       } else {
         throw new Error(`Tool MCP tidak dikenal: ${tool}`);
       }

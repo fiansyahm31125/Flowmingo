@@ -3,6 +3,9 @@ import type {
   FlowmingoWorkspaceState,
   GoogleAccountProfile,
   GoogleOAuthStatus,
+  SharedWikiSnapshot,
+  WikiPage,
+  WikiSharePairing,
 } from '../types/flowmingo';
 import {
   isDesktopRuntime,
@@ -199,4 +202,71 @@ export async function signOutGoogleDrive(): Promise<void> {
     return;
   }
   await invoke<void>('google_logout');
+}
+
+export function parseDriveLinkId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'https:' || url.origin !== 'https://drive.google.com') {
+      return null;
+    }
+    const segs = url.pathname.split('/').filter(Boolean);
+    const id =
+      segs.length >= 3 && segs[0] === 'file' && segs[1] === 'd'
+        ? segs[2]
+        : url.pathname === '/open'
+          ? (url.searchParams.get('id') ?? '')
+          : '';
+    return /^[\w-]{8,160}$/.test(id) ? id : null;
+  } catch {
+    return /^[\w-]{8,160}$/.test(trimmed) ? trimmed : null;
+  }
+}
+
+export async function authorizeSharedDriveAccess(): Promise<GoogleAccountProfile | null> {
+  if (!isDesktopRuntime()) {
+    return reconnectWebDrive();
+  }
+  return invoke<GoogleAccountProfile>('google_login', {
+    drive: true,
+    sharedAccess: true,
+  });
+}
+
+export async function listWikiShares(): Promise<WikiSharePairing[]> {
+  if (!isDesktopRuntime()) return [];
+  return invoke<WikiSharePairing[]>('drive_list_wiki_shares');
+}
+
+export async function shareWikisToDrive(input: {
+  email: string;
+  role: 'writer' | 'reader';
+  wikis: WikiPage[];
+}): Promise<{ pairing: WikiSharePairing; link: string }> {
+  return invoke<{ pairing: WikiSharePairing; link: string }>(
+    'drive_share_wikis',
+    input,
+  );
+}
+
+export async function revokeWikiShare(email: string): Promise<void> {
+  await invoke<void>('drive_revoke_wiki_share', { email });
+}
+
+export async function readSharedWikisFromDrive(
+  link: string,
+): Promise<SharedWikiSnapshot> {
+  return invoke<SharedWikiSnapshot>('drive_read_shared_wikis', { link });
+}
+
+export async function pushSharedWikisToDrive(
+  link: string,
+  wikis: WikiPage[],
+): Promise<{ fileId: string; updatedAt: string }> {
+  return invoke<{ fileId: string; updatedAt: string }>(
+    'drive_push_shared_wikis',
+    { link, wikis },
+  );
 }

@@ -7,6 +7,7 @@ import type {
   McpServerStatus,
   PrivacyMode,
   ProjectScanResult,
+  WikiPage,
 } from '../types/flowmingo';
 
 const LOCAL_STORAGE_KEY = 'flowmingo.workspace.state.v2';
@@ -35,6 +36,7 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
   const obj = raw as Partial<FlowmingoWorkspaceState>;
   const hasFeatures = Array.isArray(obj.features) && obj.features.length > 0;
   const hasWikis = Array.isArray(obj.wikis) && obj.wikis.length > 0;
+  const hasSkills = Array.isArray(obj.skills) && obj.skills.length > 0;
 
   const features = hasFeatures
     ? obj.features!.map((f) => ({
@@ -55,7 +57,9 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
     selectedAgent: obj.selectedAgent ?? starter.selectedAgent,
     features,
     wikis: hasWikis ? obj.wikis! : starter.wikis,
+    skills: hasSkills ? obj.skills! : starter.skills,
     mcpLogs: Array.isArray(obj.mcpLogs) ? obj.mcpLogs : starter.mcpLogs,
+    savedProjects: Array.isArray(obj.savedProjects) ? obj.savedProjects : [],
   };
 }
 
@@ -171,6 +175,31 @@ export async function scanProjectFolder(
   return invoke<ProjectScanResult>('scan_project_directory', {
     rootPath,
     mode,
+  });
+}
+
+export async function importObsidianVaultFolder(
+  folderPath: string,
+): Promise<WikiPage[]> {
+  return invoke<WikiPage[]>('import_obsidian_vault', { folderPath });
+}
+
+export async function exportObsidianVaultFolder(
+  folderPath: string,
+  wikis: WikiPage[],
+): Promise<number> {
+  return invoke<number>('export_obsidian_vault', { folderPath, wikis });
+}
+
+export async function exportSkillMarkdownToDir(
+  targetDir: string,
+  skillSlug: string,
+  skillMarkdown: string,
+): Promise<string> {
+  return invoke<string>('export_skill_to_dir', {
+    targetDir,
+    skillSlug,
+    skillMarkdown,
   });
 }
 

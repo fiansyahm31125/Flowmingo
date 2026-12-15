@@ -603,10 +603,122 @@ fn read_project_file(root_path: String, relative_path: String) -> Result<String,
     read_project_file_impl(&root_path, &relative_path)
 }
 
+fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "catatan".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+#[tauri::command]
+fn import_obsidian_vault(folder_path: String) -> Result<Vec<Value>, String> {
+    let root = PathBuf::from(&folder_path);
+    if !root.is_dir() {
+        return Err("Folder Obsidian Vault tidak ditemukan.".into());
+    }
+    let mut wikis = Vec::new();
+    let mut stack = vec![(root, 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 4 || wikis.len() >= 150 {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || is_ignored_dir(&name) || is_sensitive_path(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push((path, depth + 1));
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            {
+                let Ok(meta) = fs::metadata(&path) else {
+                    continue;
+                };
+                if meta.len() > 256 * 1024 {
+                    continue;
+                }
+                let Ok(content) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                let title = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Catatan")
+                    .trim()
+                    .to_owned();
+                let slug = mcp::slugify(&title);
+                wikis.push(json!({
+                    "slug": slug,
+                    "title": title,
+                    "content": content,
+                    "tags": ["obsidian"],
+                    "source": "user",
+                    "updatedAt": "imported",
+                }));
+                if wikis.len() >= 150 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(wikis)
+}
+
+#[tauri::command]
+fn export_obsidian_vault(folder_path: String, wikis: Vec<Value>) -> Result<usize, String> {
+    let root = PathBuf::from(&folder_path);
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let mut count = 0usize;
+    for w in wikis {
+        let title = w["title"]
+            .as_str()
+            .or_else(|| w["slug"].as_str())
+            .unwrap_or("Catatan");
+        let content = w["content"].as_str().unwrap_or("");
+        let filename = format!("{}.md", sanitize_filename(title));
+        let dest = root.join(filename);
+        fs::write(&dest, content).map_err(|e| e.to_string())?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+fn export_skill_to_dir(
+    target_dir: String,
+    skill_slug: String,
+    skill_markdown: String,
+) -> Result<String, String> {
+    let clean_slug = mcp::slugify(&skill_slug);
+    let skill_dir = PathBuf::from(&target_dir).join(&clean_slug);
+    fs::create_dir_all(&skill_dir).map_err(|e| e.to_string())?;
+    let dest = skill_dir.join("SKILL.md");
+    fs::write(&dest, skill_markdown).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(drive::GoogleLogin::default())
         .manage(drive::CloudWorkspace::default())
+        .manage(drive::DriveWrites::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -697,6 +809,9 @@ fn main() {
             reset_window_size,
             scan_project_directory,
             read_project_file,
+            import_obsidian_vault,
+            export_obsidian_vault,
+            export_skill_to_dir,
             drive::google_oauth_status,
             drive::google_save_oauth_config,
             drive::google_login,
@@ -704,7 +819,12 @@ fn main() {
             drive::google_drive_connected,
             drive::google_logout,
             drive::drive_load_workspace,
-            drive::drive_save_workspace
+            drive::drive_save_workspace,
+            drive::drive_list_wiki_shares,
+            drive::drive_share_wikis,
+            drive::drive_revoke_wiki_share,
+            drive::drive_read_shared_wikis,
+            drive::drive_push_shared_wikis
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowmingo");

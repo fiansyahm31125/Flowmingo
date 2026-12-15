@@ -1,6 +1,11 @@
-import type { FeatureItem, FeatureStatus, WikiPage } from '../types/flowmingo';
+import type {
+  FeatureItem,
+  FeatureStatus,
+  SkillItem,
+  WikiPage,
+} from '../types/flowmingo';
 
-export type GraphNodeKind = 'feature' | 'wiki' | 'module';
+export type GraphNodeKind = 'feature' | 'wiki' | 'module' | 'skill';
 
 export interface GraphNode {
   id: string;
@@ -123,6 +128,8 @@ export interface GraphBuildOptions {
   showFeatures?: boolean;
   showWikis?: boolean;
   showModules?: boolean;
+  showSkills?: boolean;
+  skills?: SkillItem[];
   width?: number;
   height?: number;
 }
@@ -144,6 +151,8 @@ export function buildKnowledgeGraph(
   const showFeatures = options.showFeatures ?? true;
   const showWikis = options.showWikis ?? true;
   const showModules = options.showModules ?? true;
+  const showSkills = options.showSkills ?? true;
+  const skills = options.skills ?? [];
   const width = options.width ?? 820;
   const height = options.height ?? 520;
 
@@ -248,6 +257,29 @@ export function buildKnowledgeGraph(
           });
         }
         addEdge(wid, targetId, 'wikilink');
+      }
+    }
+  }
+
+  if (showSkills && skills.length > 0) {
+    for (const sk of skills) {
+      const sid = `skill:${sk.id}`;
+      nodeMap.set(sid, {
+        id: sid,
+        rawId: sk.id,
+        kind: 'skill',
+        label: sk.name,
+        degree: 0,
+        x: 0,
+        y: 0,
+      });
+      if (showModules) {
+        for (const mod of sk.linkedModules) {
+          const cleanMod = mod.trim();
+          if (cleanMod) {
+            addEdge(sid, `module:${slugify(cleanMod)}`, 'related');
+          }
+        }
       }
     }
   }

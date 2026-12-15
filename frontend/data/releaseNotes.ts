@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.8',
+    title: 'Share Wiki ala PostDove, Skill Hub (SKILL.md), Prompt AI & Command Palette',
+    date: '2026-12-15',
+    summary:
+      'Rilis besar: berbagi & membuka Wiki bersama via Google Drive seperti PostDove, Skill Hub (SKILL.md + MCP tools + ekspor ke folder agent), tombol Prompt AI per fitur, Impor/Ekspor Obsidian Vault, Command Palette (Ctrl+K), dan Multi-Proyek.',
+    items: [
+      {
+        category: 'new',
+        text: 'Share Wiki via Google Drive ala PostDove: bagikan halaman Wiki terpilih ke email rekan (Editor/Reader), salin link Drive, cabut akses, buka & impor Wiki bersama, serta push editan kembali ke Drive.',
+      },
+      {
+        category: 'new',
+        text: 'Tab Skills (Skill Hub): kelola SKILL.md dengan YAML frontmatter, ekspor 1-klik ke folder agent (.agents/skills, .claude/skills, dll.), node Skill di Graph, dan MCP tools list_skills / get_skill / upsert_skill.',
+      },
+      {
+        category: 'new',
+        text: 'Tombol Prompt AI 1-klik di setiap kartu Fitur/Sub-fitur (merakit jalur Root -> Sub-fitur + Wiki + Skill + perintah MCP), generator AGENTS.md & Rekap Sprint Markdown.',
+      },
+      {
+        category: 'new',
+        text: 'Impor & Ekspor folder Obsidian Vault (.md), Command Palette global (Ctrl+K), serta Multi-Project Switcher di Menu Akun.',
+      },
+    ],
+  },
+  {
     version: '0.1.7',
     title: 'Wiki & Graph Autentik ala Obsidian (Auto-Buat Wikilink & Ghost Node)',
     date: '2026-12-15',

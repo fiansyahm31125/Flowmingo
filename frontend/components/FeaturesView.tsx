@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -8,6 +9,7 @@ import {
   ChevronsUpDown,
   Circle,
   Clock3,
+  Copy,
   CornerDownRight,
   Cpu,
   FileCode2,
@@ -15,11 +17,18 @@ import {
   Network,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   User,
   X,
 } from 'lucide-react';
-import type { FeatureItem, FeatureStatus } from '../types/flowmingo';
+import type {
+  FeatureItem,
+  FeatureStatus,
+  SkillItem,
+  WikiPage,
+} from '../types/flowmingo';
+import { copyToClipboard } from '../utils/desktop';
 import {
   type FeatureTreeNode,
   filterFeatureTree,
@@ -27,10 +36,13 @@ import {
   getFeatureProgress,
   nextFeatureStatus,
 } from '../utils/flowmingo';
+import { buildFeatureWorkPrompt } from '../utils/generators';
 
 interface FeaturesViewProps {
   projectName: string;
   features: FeatureItem[];
+  wikis?: WikiPage[];
+  skills?: SkillItem[];
   onAddFeature: (input: {
     title: string;
     module: string;
@@ -43,6 +55,7 @@ interface FeaturesViewProps {
   onDeleteFeature: (id: string) => void;
   onOpenWikiForFeature: (feature: FeatureItem) => void;
   onViewInGraph: (featureId: string) => void;
+  onCopySprintSummary?: () => void;
 }
 
 const STATUS_META: Record<
@@ -69,17 +82,21 @@ const STATUS_META: Record<
 export function FeaturesView({
   projectName,
   features,
+  wikis = [],
+  skills = [],
   onAddFeature,
   onUpdateFeatureStatus,
   onChangeFeatureParent,
   onDeleteFeature,
   onOpenWikiForFeature,
   onViewInGraph,
+  onCopySprintSummary,
 }: FeaturesViewProps) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FeatureStatus | 'semua'>('semua');
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [copiedFeatureId, setCopiedFeatureId] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState('Umum');
@@ -339,6 +356,35 @@ export function FeaturesView({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  const prompt = buildFeatureWorkPrompt(
+                    feat,
+                    features,
+                    wikis,
+                    skills,
+                  );
+                  void copyToClipboard(prompt);
+                  setCopiedFeatureId(feat.id);
+                  window.setTimeout(
+                    () =>
+                      setCopiedFeatureId((cur) => (cur === feat.id ? null : cur)),
+                    1800,
+                  );
+                }}
+                title="Salin prompt konteks fitur + Wiki + Skill untuk dikerjakan oleh AI"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-primary/40 text-on-surface hover:text-primary hover:border-primary font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {copiedFeatureId === feat.id ? (
+                  <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                )}
+                <span>
+                  {copiedFeatureId === feat.id ? 'Prompt Tersalin!' : 'Prompt AI'}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => onOpenWikiForFeature(feat)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary/60 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
@@ -419,7 +465,7 @@ export function FeaturesView({
             </p>
           </div>
 
-          <div className="flex items-center gap-gutter-sm shrink-0">
+          <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
             <span className="px-3 py-1 rounded-full bg-success-container text-on-success-container border border-success/30 font-label text-label-sm">
               {progress.done} Selesai
             </span>
@@ -429,6 +475,17 @@ export function FeaturesView({
             <span className="px-3 py-1 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant font-label text-label-sm">
               {progress.todo} Belum
             </span>
+            {onCopySprintSummary && (
+              <button
+                type="button"
+                onClick={onCopySprintSummary}
+                title="Salin ringkasan progres proyek dalam format Markdown"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary hover:text-primary cursor-pointer"
+              >
+                <Copy className="w-3 h-3" aria-hidden="true" />
+                <span>Rekap MD</span>
+              </button>
+            )}
           </div>
         </div>
 

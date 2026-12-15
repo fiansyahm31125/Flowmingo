@@ -1,4 +1,9 @@
-import type { FeatureItem, FlowmingoWorkspaceState, WikiPage } from '../types/flowmingo';
+import type {
+  FeatureItem,
+  FlowmingoWorkspaceState,
+  SkillItem,
+  WikiPage,
+} from '../types/flowmingo';
 
 export const STARTER_FEATURES: FeatureItem[] = [
   {
@@ -195,6 +200,58 @@ Pemindaian folder lokal di [[Arsitektur MCP]] otomatis melewati direktori berat 
   },
 ];
 
+export const STARTER_SKILLS: SkillItem[] = [
+  {
+    id: 'clean-feature-delivery',
+    name: 'clean-feature-delivery',
+    description:
+      'Gunakan saat mengerjakan fitur atau sub-fitur baru agar tetap selaras dengan pohon fitur Flowmingo, Wiki arsitektur, dan verifikasi otomatis.',
+    triggers: ['kerjakan fitur', 'tambah fitur', 'implementasi sub-fitur'],
+    instructions: `## Alur Kerja
+1. Baca struktur Root -> Sub-fitur terkait lewat MCP \`list_features\` dan dokumentasi di \`get_wiki\`.
+2. Ubah status fitur ke \`proses\` lewat \`set_feature_status\`.
+3. Implementasikan perubahan minimal, bersih, dan tambahkan unit test yang relevan.
+4. Jalankan build & test hingga lulus tanpa warning.
+5. Perbarui status fitur ke \`selesai\` dan catat ringkasan arsitektur di Wiki.`,
+    tags: ['workflow', 'mcp', 'delivery'],
+    linkedModules: ['Core', 'UI'],
+    source: 'mcp',
+    updatedAt: '2026-12-15T09:00:00Z',
+  },
+  {
+    id: 'bug-to-regression-test',
+    name: 'bug-to-regression-test',
+    description:
+      'Gunakan setiap kali memperbaiki bug agar akar masalah ditutup permanen dengan regression test dan guardrail deterministik.',
+    triggers: ['perbaiki bug', 'fix error', 'regresi'],
+    instructions: `## Guardrail Wajib
+1. Reproduksi bug terlebih dahulu dengan test yang gagal atau langkah deterministik.
+2. Perbaiki akar masalah (bukan sekadar gejala).
+3. Tambahkan unit test regresi yang gagal jika bug kembali muncul.
+4. Jangan pernah mematikan typecheck atau lint untuk menutupi error.`,
+    tags: ['testing', 'quality', 'security'],
+    linkedModules: ['Security', 'Core'],
+    source: 'user',
+    updatedAt: '2026-12-15T09:05:00Z',
+  },
+  {
+    id: 'obsidian-doc-writer',
+    name: 'obsidian-doc-writer',
+    description:
+      'Gunakan saat menulis atau memperbarui dokumentasi Wiki agar konsisten memakai [[Wikilink]], ringkas, dan mudah ditelusuri di Knowledge Graph.',
+    triggers: ['tulis wiki', 'dokumentasi', 'catatan arsitektur'],
+    instructions: `## Standar Dokumentasi Obsidian
+1. Mulai dengan ringkasan 2 kalimat tentang tujuan fitur/modul.
+2. Tautkan konsep terkait menggunakan sintaks \`[[Nama Halaman]]\`.
+3. Gunakan daftar checklist \`- [ ]\` untuk tindak lanjut terbuka.
+4. Sinkronkan ke Flowmingo melalui MCP \`upsert_wiki\`.`,
+    tags: ['obsidian', 'wiki', 'docs'],
+    linkedModules: ['Docs'],
+    source: 'mcp',
+    updatedAt: '2026-12-15T09:10:00Z',
+  },
+];
+
 export function createStarterWorkspaceState(): FlowmingoWorkspaceState {
   return {
     projectName: 'Flowmingo Workspace',
@@ -202,11 +259,12 @@ export function createStarterWorkspaceState(): FlowmingoWorkspaceState {
     selectedAgent: 'antigravity',
     features: STARTER_FEATURES,
     wikis: STARTER_WIKIS,
+    skills: STARTER_SKILLS,
     mcpLogs: [
       {
         id: 'mcp-seed-1',
         tool: 'sync_project_structure',
-        summary: 'Sinkronisasi awal 3 root fitur, 6 sub-fitur (total 9) & 5 halaman wiki proyek',
+        summary: 'Sinkronisasi awal 3 root fitur, 6 sub-fitur (total 9), 5 wiki & 3 skill proyek',
         timestamp: '2026-12-09T09:18:00Z',
       },
     ],

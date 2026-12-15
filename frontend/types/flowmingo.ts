@@ -11,7 +11,7 @@ export type AgentId =
 
 export type FeatureStatus = 'belum' | 'proses' | 'selesai';
 
-export type ActiveTab = 'features' | 'graph' | 'wiki' | 'mcp';
+export type ActiveTab = 'features' | 'graph' | 'wiki' | 'skills' | 'mcp';
 
 export interface AgentOption {
   id: AgentId;
@@ -53,6 +53,47 @@ export interface WikiPage {
   updatedAt: string;
 }
 
+export interface SkillItem {
+  id: string;
+  name: string;
+  description: string;
+  triggers: string[];
+  instructions: string;
+  tags: string[];
+  linkedModules: string[];
+  source: 'user' | 'mcp';
+  updatedAt: string;
+}
+
+export interface SavedProjectSnapshot {
+  id: string;
+  projectName: string;
+  rootPath: string;
+  selectedAgent: AgentId;
+  features: FeatureItem[];
+  wikis: WikiPage[];
+  skills: SkillItem[];
+  mcpLogs: McpActivityEntry[];
+  updatedAt: string;
+}
+
+export interface WikiSharePairing {
+  email: string;
+  role: 'writer' | 'reader';
+  wikiSlugs: string[];
+  fileId: string;
+  updatedAt: string;
+}
+
+export interface SharedWikiSnapshot {
+  format: string;
+  fileId: string;
+  link: string;
+  ownerEmail: string;
+  updatedAt: string;
+  wikis: WikiPage[];
+}
+
 export interface McpActivityEntry {
   id: string;
   tool: string;
@@ -73,7 +114,9 @@ export interface FlowmingoWorkspaceState {
   selectedAgent: AgentId;
   features: FeatureItem[];
   wikis: WikiPage[];
+  skills: SkillItem[];
   mcpLogs: McpActivityEntry[];
+  savedProjects?: SavedProjectSnapshot[];
 }
 
 export type PrivacyMode = 'basic' | 'full';

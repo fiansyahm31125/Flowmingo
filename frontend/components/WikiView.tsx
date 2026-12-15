@@ -7,10 +7,13 @@ import {
   CheckSquare,
   Cpu,
   ExternalLink,
+  FolderInput,
+  FolderOutput,
   Link2,
   Network,
   Plus,
   Search,
+  Share2,
   Sparkles,
   Square,
   Trash2,
@@ -42,6 +45,9 @@ interface WikiViewProps {
   }) => string;
   onDeleteWiki: (slug: string) => void;
   onViewInGraph: (slug: string) => void;
+  onOpenShareModal?: () => void;
+  onImportObsidianVault?: () => void;
+  onExportObsidianVault?: () => void;
 }
 
 type EditorMode = 'split' | 'edit' | 'preview';
@@ -76,6 +82,9 @@ export function WikiView({
   onUpsertWiki,
   onDeleteWiki,
   onViewInGraph,
+  onOpenShareModal,
+  onImportObsidianVault,
+  onExportObsidianVault,
 }: WikiViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [newTitle, setNewTitle] = useState('');
@@ -366,11 +375,35 @@ export function WikiView({
         aria-label="Daftar halaman wiki"
         className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md max-h-[680px]"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-1">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
             <BookOpen className="w-4 h-4 text-primary" aria-hidden="true" />
             <span>Vault Wiki ({wikis.length})</span>
           </h1>
+          <div className="flex items-center gap-1">
+            {onImportObsidianVault && (
+              <button
+                type="button"
+                title="Impor folder Obsidian Vault (.md)"
+                aria-label="Impor folder Obsidian Vault"
+                onClick={onImportObsidianVault}
+                className="p-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
+              >
+                <FolderInput className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+            {onExportObsidianVault && (
+              <button
+                type="button"
+                title="Ekspor semua Wiki ke folder Obsidian (.md)"
+                aria-label="Ekspor ke folder Obsidian"
+                onClick={onExportObsidianVault}
+                className="p-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
+              >
+                <FolderOutput className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleCreatePage} className="flex gap-1.5">
@@ -545,6 +578,18 @@ export function WikiView({
                     </button>
                   ))}
                 </div>
+
+                {onOpenShareModal && (
+                  <button
+                    id="wiki-share-btn"
+                    type="button"
+                    onClick={onOpenShareModal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Bagikan</span>
+                  </button>
+                )}
 
                 <button
                   type="button"

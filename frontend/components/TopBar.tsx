@@ -3,12 +3,16 @@ import {
   BookOpen,
   Cloud,
   CloudAlert,
+  FolderKanban,
   KeyRound,
   Layers,
   LogOut,
   Network,
   Plug,
+  Plus,
   RefreshCw,
+  Search,
+  Sparkles,
   User,
 } from 'lucide-react';
 import type {
@@ -17,6 +21,7 @@ import type {
   DriveSyncState,
   GoogleAccountProfile,
   McpServerStatus,
+  SavedProjectSnapshot,
 } from '../types/flowmingo';
 import { FlamingoLogo } from './FlamingoLogo';
 import { type AppUpdateState, UpdateStatusButton } from './UpdateNotice';
@@ -33,6 +38,11 @@ interface TopBarProps {
   driveConnected?: boolean;
   driveSyncState?: DriveSyncState;
   accountBusy?: boolean;
+  skillCount?: number;
+  savedProjects?: SavedProjectSnapshot[];
+  onSwitchProject?: (projectId: string) => void;
+  onCreateProject?: (projectName: string) => void;
+  onOpenCommandPalette?: () => void;
   onSyncDriveNow?: () => void;
   onReconnectDrive?: () => void;
   onConfigureOAuth?: () => void;
@@ -44,7 +54,8 @@ const TABS: { id: ActiveTab; label: string; icon: typeof Layers }[] = [
   { id: 'features', label: 'Fitur', icon: Layers },
   { id: 'graph', label: 'Graph', icon: Network },
   { id: 'wiki', label: 'Wiki', icon: BookOpen },
-  { id: 'mcp', label: 'Hubungkan MCP', icon: Plug },
+  { id: 'skills', label: 'Skills', icon: Sparkles },
+  { id: 'mcp', label: 'MCP', icon: Plug },
 ];
 
 export function TopBar({
@@ -59,6 +70,11 @@ export function TopBar({
   driveConnected = false,
   driveSyncState = 'idle',
   accountBusy = false,
+  skillCount = 0,
+  savedProjects = [],
+  onSwitchProject,
+  onCreateProject,
+  onOpenCommandPalette,
   onSyncDriveNow,
   onReconnectDrive,
   onConfigureOAuth,
@@ -66,6 +82,7 @@ export function TopBar({
   onSelectTab,
 }: TopBarProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
 
   const initialLetter = accountProfile?.email?.[0]?.toUpperCase();
   const isDriveActive = authMode === 'drive' && driveConnected;
@@ -143,14 +160,38 @@ export function TopBar({
                       {doneCount}/{featureCount}
                     </span>
                   )}
+                  {id === 'skills' && skillCount > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full font-code text-[10px] ${
+                        isSelected
+                          ? 'bg-on-primary/15 text-on-primary'
+                          : 'bg-surface-container-high text-on-surface-variant'
+                      }`}
+                    >
+                      {skillCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
         </nav>
 
-        {/* Status pills, Update button & Account Menu */}
+        {/* Status pills, Command Palette, Update button & Account Menu */}
         <div className="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
+          {onOpenCommandPalette && (
+            <button
+              id="command-palette-btn"
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="Command Palette (Ctrl+K)"
+              aria-label="Buka Command Palette"
+              className="inline-flex items-center gap-1 h-9 px-2.5 rounded border border-outline bg-surface-container-high font-code text-[11px] text-on-surface-variant hover:border-primary/60 hover:text-on-surface transition-colors duration-state-change cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden lg:inline">Ctrl+K</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSelectTab('mcp')}
@@ -298,6 +339,60 @@ export function TopBar({
                         <KeyRound className="w-3.5 h-3.5 text-on-surface-variant shrink-0" aria-hidden="true" />
                         <span>Atur Google OAuth</span>
                       </button>
+                    )}
+
+                    {onCreateProject && (
+                      <div className="px-2 py-1.5 border-t border-outline mt-1 flex flex-col gap-1.5">
+                        <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                          <FolderKanban className="w-3 h-3 text-primary" aria-hidden="true" />
+                          <span>Proyek ({savedProjects.length + 1})</span>
+                        </div>
+                        {savedProjects.length > 0 && onSwitchProject && (
+                          <div className="flex flex-col gap-0.5 max-h-24 overflow-y-auto flow-scroll">
+                            {savedProjects.map((proj) => (
+                              <button
+                                key={proj.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
+                                  onSwitchProject(proj.id);
+                                }}
+                                className="w-full text-left px-2 py-1 rounded text-[11px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high truncate cursor-pointer"
+                              >
+                                ↳ {proj.projectName}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const clean = newProjectName.trim();
+                            if (!clean) return;
+                            onCreateProject(clean);
+                            setNewProjectName('');
+                            setAccountMenuOpen(false);
+                          }}
+                          className="flex gap-1"
+                        >
+                          <input
+                            type="text"
+                            value={newProjectName}
+                            onChange={(e) => setNewProjectName(e.target.value)}
+                            placeholder="+ Proyek baru..."
+                            className="flex-1 min-w-0 rounded bg-surface-container-low border border-outline px-2 py-1 text-[11px] text-on-surface placeholder:text-on-surface-variant/60"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!newProjectName.trim()}
+                            aria-label="Buat proyek baru"
+                            className="px-2 py-1 rounded bg-primary text-on-primary cursor-pointer disabled:opacity-50"
+                          >
+                            <Plus className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        </form>
+                      </div>
                     )}
 
                     <div className="my-1 border-t border-outline" />
