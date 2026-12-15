@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.9',
+    title: 'Obsidian Folder & Note CRUD, Trello Task Dates/Checklist & PostDove Appearance',
+    date: '2026-12-15',
+    summary:
+      'Penuh CRUD untuk folder & catatan Obsidian Vault, kartu Fitur/Task ala Trello dengan tanggal mulai, deadline, prioritas, dan checklist bertanggal, pengaturan Appearance (Dark/Light + 6 tema) di Menu Akun ala PostDove, serta CRUD lengkap untuk Skill & Proyek.',
+    items: [
+      {
+        category: 'new',
+        text: 'Appearance Settings ala PostDove di Menu Akun: pilih mode Dark/Light dan 6 preset tema (Flowmingo Navy, Obsidian Violet, Minimalism Slate, Forest Mint, Terminal Mono, Flamingo Rose).',
+      },
+      {
+        category: 'new',
+        text: 'Obsidian Vault Folder & Note CRUD: buat folder, rename folder, hapus folder, pindah catatan antar folder, edit tag & konten, serta Impor/Ekspor folder Obsidian yang mempertahankan struktur subfolder.',
+      },
+      {
+        category: 'new',
+        text: 'Kartu Fitur/Task ala Trello: modal detail lengkap untuk tanggal mulai, tenggat waktu (overdue/hari ini/selesai), prioritas (rendah/sedang/tinggi), checklist sub-task bertanggal, dan daftar file terkait.',
+      },
+      {
+        category: 'improved',
+        text: 'CRUD lengkap untuk Skill (tambah, edit, duplikat, hapus) dan Proyek di Menu Akun (buat, pindah, rename proyek aktif, hapus proyek tersimpan), serta dukungan field baru pada server MCP.',
+      },
+    ],
+  },
+  {
     version: '0.1.8',
     title: 'Share Wiki ala PostDove, Skill Hub (SKILL.md), Prompt AI & Command Palette',
     date: '2026-12-15',

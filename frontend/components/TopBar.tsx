@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   BookOpen,
+  Check,
   Cloud,
   CloudAlert,
   FolderKanban,
@@ -8,12 +9,16 @@ import {
   Layers,
   LogOut,
   Network,
+  Palette,
+  Pencil,
   Plug,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   User,
+  X,
 } from 'lucide-react';
 import type {
   ActiveTab,
@@ -42,6 +47,9 @@ interface TopBarProps {
   savedProjects?: SavedProjectSnapshot[];
   onSwitchProject?: (projectId: string) => void;
   onCreateProject?: (projectName: string) => void;
+  onRenameProject?: (nextName: string) => void;
+  onDeleteSavedProject?: (projectId: string) => void;
+  onOpenAppearance?: () => void;
   onOpenCommandPalette?: () => void;
   onSyncDriveNow?: () => void;
   onReconnectDrive?: () => void;
@@ -74,6 +82,9 @@ export function TopBar({
   savedProjects = [],
   onSwitchProject,
   onCreateProject,
+  onRenameProject,
+  onDeleteSavedProject,
+  onOpenAppearance,
   onOpenCommandPalette,
   onSyncDriveNow,
   onReconnectDrive,
@@ -83,6 +94,8 @@ export function TopBar({
 }: TopBarProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
+  const [renamingProject, setRenamingProject] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
 
   const initialLetter = accountProfile?.email?.[0]?.toUpperCase();
   const isDriveActive = authMode === 'drive' && driveConnected;
@@ -326,6 +339,21 @@ export function TopBar({
                       </button>
                     )}
 
+                    {onOpenAppearance && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onOpenAppearance();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+                      >
+                        <Palette className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
+                        <span>Appearance / Tampilan</span>
+                      </button>
+                    )}
+
                     {onConfigureOAuth && (
                       <button
                         type="button"
@@ -343,25 +371,94 @@ export function TopBar({
 
                     {onCreateProject && (
                       <div className="px-2 py-1.5 border-t border-outline mt-1 flex flex-col gap-1.5">
-                        <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant">
-                          <FolderKanban className="w-3 h-3 text-primary" aria-hidden="true" />
-                          <span>Proyek ({savedProjects.length + 1})</span>
+                        <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                          <span className="flex items-center gap-1">
+                            <FolderKanban className="w-3 h-3 text-primary" aria-hidden="true" />
+                            <span>Proyek ({savedProjects.length + 1})</span>
+                          </span>
+                          {onRenameProject && !renamingProject && (
+                            <button
+                              type="button"
+                              aria-label="Ubah nama proyek aktif"
+                              title="Ubah nama proyek aktif"
+                              onClick={() => {
+                                setRenameDraft(projectName);
+                                setRenamingProject(true);
+                              }}
+                              className="p-0.5 rounded text-on-surface-variant hover:text-primary cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
+                        {renamingProject && onRenameProject ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const clean = renameDraft.trim();
+                              if (clean) onRenameProject(clean);
+                              setRenamingProject(false);
+                            }}
+                            className="flex items-center gap-1"
+                          >
+                            <input
+                              type="text"
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              autoFocus
+                              className="flex-1 min-w-0 rounded bg-surface-container-low border border-primary px-2 py-0.5 text-[11px] text-on-surface"
+                            />
+                            <button
+                              type="submit"
+                              aria-label="Simpan nama proyek"
+                              className="p-1 rounded bg-primary text-on-primary cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Batal ubah nama proyek"
+                              onClick={() => setRenamingProject(false)}
+                              className="p-1 rounded bg-surface-container-high text-on-surface-variant cursor-pointer"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </form>
+                        ) : (
+                          <div className="px-2 py-1 rounded bg-primary/10 border border-primary/30 text-[11px] font-medium text-on-surface truncate">
+                            ● {projectName}
+                          </div>
+                        )}
                         {savedProjects.length > 0 && onSwitchProject && (
                           <div className="flex flex-col gap-0.5 max-h-24 overflow-y-auto flow-scroll">
                             {savedProjects.map((proj) => (
-                              <button
+                              <div
                                 key={proj.id}
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setAccountMenuOpen(false);
-                                  onSwitchProject(proj.id);
-                                }}
-                                className="w-full text-left px-2 py-1 rounded text-[11px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high truncate cursor-pointer"
+                                className="flex items-center gap-1 rounded hover:bg-surface-container-high"
                               >
-                                ↳ {proj.projectName}
-                              </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    onSwitchProject(proj.id);
+                                  }}
+                                  className="flex-1 min-w-0 text-left px-2 py-1 text-[11px] text-on-surface-variant hover:text-on-surface truncate cursor-pointer"
+                                >
+                                  ↳ {proj.projectName}
+                                </button>
+                                {onDeleteSavedProject && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Hapus proyek ${proj.projectName}`}
+                                    title={`Hapus proyek ${proj.projectName}`}
+                                    onClick={() => onDeleteSavedProject(proj.id)}
+                                    className="p-1 rounded text-on-surface-variant hover:text-error cursor-pointer shrink-0"
+                                  >
+                                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
                             ))}
                           </div>
                         )}

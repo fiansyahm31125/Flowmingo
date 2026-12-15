@@ -11,6 +11,15 @@ export type AgentId =
 
 export type FeatureStatus = 'belum' | 'proses' | 'selesai';
 
+export type FeaturePriority = 'rendah' | 'sedang' | 'tinggi';
+
+export interface FeatureChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  dueDate?: string;
+}
+
 export type ActiveTab = 'features' | 'graph' | 'wiki' | 'skills' | 'mcp';
 
 export interface AgentOption {
@@ -37,6 +46,10 @@ export interface FeatureItem {
   module: string;
   status: FeatureStatus;
   parentId?: string | null;
+  startDate?: string;
+  dueDate?: string;
+  priority?: FeaturePriority;
+  checklist?: FeatureChecklistItem[];
   files: string[];
   wikiSlug?: string | null;
   relatedFeatureIds: string[];
@@ -48,6 +61,7 @@ export interface WikiPage {
   slug: string;
   title: string;
   content: string;
+  folder?: string;
   tags: string[];
   source: 'user' | 'mcp';
   updatedAt: string;
@@ -114,9 +128,11 @@ export interface FlowmingoWorkspaceState {
   selectedAgent: AgentId;
   features: FeatureItem[];
   wikis: WikiPage[];
+  wikiFolders?: string[];
   skills: SkillItem[];
   mcpLogs: McpActivityEntry[];
   savedProjects?: SavedProjectSnapshot[];
+  appearance?: { mode: 'dark' | 'light'; style: string };
 }
 
 export type PrivacyMode = 'basic' | 'full';

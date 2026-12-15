@@ -62,6 +62,7 @@ function normalizeState(raw) {
   if (typeof obj.selectedAgent !== 'string') obj.selectedAgent = 'antigravity';
   if (!Array.isArray(obj.features)) obj.features = [];
   if (!Array.isArray(obj.wikis)) obj.wikis = [];
+  if (!Array.isArray(obj.wikiFolders)) obj.wikiFolders = [];
   if (!Array.isArray(obj.skills)) obj.skills = [];
   if (!Array.isArray(obj.mcpLogs)) obj.mcpLogs = [];
   return obj;
@@ -116,6 +117,10 @@ const TOOL_DEFINITIONS = [
         files: { type: 'array', items: { type: 'string' } },
         wikiSlug: { type: 'string' },
         relatedFeatureIds: { type: 'array', items: { type: 'string' } },
+        startDate: { type: 'string', description: 'Tanggal mulai YYYY-MM-DD.' },
+        dueDate: { type: 'string', description: 'Tenggat waktu YYYY-MM-DD.' },
+        priority: { type: 'string', enum: ['rendah', 'sedang', 'tinggi'] },
+        checklist: { type: 'array', items: { type: 'object' }, description: 'Daftar sub-task checklist bertanggal.' },
       },
     },
   },
@@ -169,6 +174,7 @@ const TOOL_DEFINITIONS = [
         slug: { type: 'string' },
         title: { type: 'string' },
         content: { type: 'string' },
+        folder: { type: 'string', description: 'Subfolder Obsidian Vault opsional (mis. Penjelasan).' },
         tags: { type: 'array', items: { type: 'string' } },
       },
     },
@@ -254,6 +260,12 @@ function upsertFeature(state, args, inheritedParentId = null, inheritedModule = 
     relatedFeatureIds: Array.isArray(args?.relatedFeatureIds)
       ? args.relatedFeatureIds.map((r) => slugify(r))
       : [],
+    startDate: typeof args?.startDate === 'string' && args.startDate.trim() ? args.startDate.trim() : undefined,
+    dueDate: typeof args?.dueDate === 'string' && args.dueDate.trim() ? args.dueDate.trim() : undefined,
+    priority: ['rendah', 'sedang', 'tinggi'].includes(String(args?.priority || '').toLowerCase())
+      ? String(args.priority).toLowerCase()
+      : undefined,
+    checklist: Array.isArray(args?.checklist) ? args.checklist : undefined,
     source: 'mcp',
     updatedAt: new Date().toISOString(),
   };
@@ -283,14 +295,22 @@ function upsertWiki(state, args) {
   const title = String(args?.title || '').trim();
   if (!title) throw new Error("Parameter 'title' wajib diisi.");
   const slug = args?.slug ? slugify(args.slug) : slugify(title);
+  const folder = typeof args?.folder === 'string'
+    ? args.folder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : '';
   const page = {
     slug,
     title,
     content: String(args?.content || ''),
+    folder: folder || undefined,
     tags: Array.isArray(args?.tags) ? args.tags.map((t) => String(t).trim()).filter(Boolean) : [],
     source: 'mcp',
     updatedAt: new Date().toISOString(),
   };
+  if (folder) {
+    if (!Array.isArray(state.wikiFolders)) state.wikiFolders = [];
+    if (!state.wikiFolders.includes(folder)) state.wikiFolders.push(folder);
+  }
   const idx = state.wikis.findIndex((w) => w.slug === slug);
   if (idx >= 0) state.wikis[idx] = page;
   else state.wikis.push(page);
@@ -366,7 +386,7 @@ function handleLocalJsonRpc(req) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } },
-        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.8' },
+        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.9' },
       },
     };
   }

@@ -20,6 +20,9 @@ import type {
 import { backupBeforeUpdate, loadPersistedState } from './utils/desktop';
 import { signInWithGoogleDrive } from './utils/driveAuth';
 import { createInitialState } from './utils/flowmingo';
+import { applyAppearanceToDocument, loadSavedAppearance } from './utils/themes';
+
+applyAppearanceToDocument(loadSavedAppearance());
 
 interface ActiveSession {
   mode: AuthMode;

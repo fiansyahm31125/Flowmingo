@@ -627,7 +627,7 @@ fn import_obsidian_vault(folder_path: String) -> Result<Vec<Value>, String> {
         return Err("Folder Obsidian Vault tidak ditemukan.".into());
     }
     let mut wikis = Vec::new();
-    let mut stack = vec![(root, 0usize)];
+    let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if depth > 4 || wikis.len() >= 150 {
             continue;
@@ -663,11 +663,17 @@ fn import_obsidian_vault(folder_path: String) -> Result<Vec<Value>, String> {
                     .unwrap_or("Catatan")
                     .trim()
                     .to_owned();
+                let rel_folder = path
+                    .parent()
+                    .and_then(|p| p.strip_prefix(&root).ok())
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
                 let slug = mcp::slugify(&title);
                 wikis.push(json!({
                     "slug": slug,
                     "title": title,
                     "content": content,
+                    "folder": rel_folder,
                     "tags": ["obsidian"],
                     "source": "user",
                     "updatedAt": "imported",
@@ -692,8 +698,19 @@ fn export_obsidian_vault(folder_path: String, wikis: Vec<Value>) -> Result<usize
             .or_else(|| w["slug"].as_str())
             .unwrap_or("Catatan");
         let content = w["content"].as_str().unwrap_or("");
+        let folder_rel = w["folder"].as_str().unwrap_or("").trim();
+        let mut target_dir = root.clone();
+        if !folder_rel.is_empty() {
+            for seg in folder_rel.split('/') {
+                let clean_seg = sanitize_filename(seg);
+                if !clean_seg.is_empty() && clean_seg != "." && clean_seg != ".." {
+                    target_dir = target_dir.join(clean_seg);
+                }
+            }
+            fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+        }
         let filename = format!("{}.md", sanitize_filename(title));
-        let dest = root.join(filename);
+        let dest = target_dir.join(filename);
         fs::write(&dest, content).map_err(|e| e.to_string())?;
         count += 1;
     }

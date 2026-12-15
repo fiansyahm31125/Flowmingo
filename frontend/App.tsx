@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AlertTriangle, KeyRound, RefreshCw, UploadCloud, X } from 'lucide-react';
+import { AppearanceModal } from './components/AppearanceModal';
 import { CommandPalette } from './components/CommandPalette';
 import { FeaturesView } from './components/FeaturesView';
 import { FlamingoLogo } from './components/FlamingoLogo';
@@ -18,6 +19,7 @@ import type {
   AuthMode,
   DriveSyncState,
   FeatureItem,
+  FeaturePriority,
   FeatureStatus,
   FlowmingoWorkspaceState,
   GoogleAccountProfile,
@@ -54,6 +56,13 @@ import {
   buildSprintSummaryMarkdown,
 } from './utils/generators';
 import { slugify } from './utils/graph';
+import {
+  type AppearanceSettings,
+  applyAppearanceToDocument,
+  loadSavedAppearance,
+  resolveAppearance,
+  saveAppearance,
+} from './utils/themes';
 
 interface AppProps {
   initialWorkspace?: FlowmingoWorkspaceState;
@@ -99,6 +108,13 @@ export default function App({
   const [oauthSaving, setOauthSaving] = useState(false);
   const [wikiShareOpen, setWikiShareOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
+    resolveAppearance(
+      (initialWorkspace?.appearance as Partial<AppearanceSettings> | undefined) ??
+        loadSavedAppearance(),
+    ),
+  );
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('features');
   const [selectedWikiSlug, setSelectedWikiSlug] = useState<string | null>(null);
@@ -338,12 +354,39 @@ export default function App({
     [state.features],
   );
 
+  useEffect(() => {
+    applyAppearanceToDocument(appearance);
+    saveAppearance(appearance);
+  }, [appearance]);
+
+  useEffect(() => {
+    if (state.appearance) {
+      const resolved = resolveAppearance(
+        state.appearance as Partial<AppearanceSettings>,
+      );
+      setAppearance((cur) =>
+        cur.mode === resolved.mode && cur.style === resolved.style
+          ? cur
+          : resolved,
+      );
+    }
+  }, [state.appearance]);
+
+  const handleAppearanceChange = (next: AppearanceSettings) => {
+    const resolved = resolveAppearance(next);
+    setAppearance(resolved);
+    setState((prev) => ({ ...prev, appearance: resolved }));
+    announce(`Tampilan diubah ke ${resolved.style} (${resolved.mode})`);
+  };
+
   const handleAddFeature = (input: {
     title: string;
     module: string;
     status: FeatureStatus;
     description: string;
     parentId?: string | null;
+    dueDate?: string;
+    priority?: FeaturePriority;
   }) => {
     const id = slugify(input.title);
     const now = new Date().toISOString();
@@ -362,6 +405,10 @@ export default function App({
         module: input.module,
         status: input.status,
         parentId: validParentId,
+        startDate: now.slice(0, 10),
+        dueDate: input.dueDate || undefined,
+        priority: input.priority || undefined,
+        checklist: [],
         files: [],
         relatedFeatureIds: [],
         source: 'user',
@@ -370,6 +417,31 @@ export default function App({
       return { ...prev, features: [...prev.features, item] };
     });
     announce(`Fitur ${input.title} ditambahkan`);
+  };
+
+  const handleUpdateFeature = (updated: FeatureItem) => {
+    setState((prev) => {
+      const safeParent =
+        updated.parentId &&
+        prev.features.some((f) => f.id === updated.parentId) &&
+        !wouldCreateCycle(updated.id, updated.parentId, prev.features)
+          ? updated.parentId
+          : null;
+      return {
+        ...prev,
+        features: prev.features.map((f) =>
+          f.id === updated.id
+            ? {
+                ...f,
+                ...updated,
+                parentId: safeParent,
+                updatedAt: new Date().toISOString(),
+              }
+            : f,
+        ),
+      };
+    });
+    announce(`Fitur ${updated.title} diperbarui`);
   };
 
   const handleUpdateFeatureStatus = (id: string, status: FeatureStatus) => {
@@ -426,28 +498,91 @@ export default function App({
     slug?: string;
     title: string;
     content: string;
+    folder?: string;
     tags: string[];
   }): string => {
     const slug = page.slug ? slugify(page.slug) : slugify(page.title);
     const now = new Date().toISOString();
+    const cleanFolder = page.folder?.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || '';
     setState((prev) => {
       const exists = prev.wikis.some((w) => w.slug === slug);
-      const nextPage = {
+      const nextPage: WikiPage = {
         slug,
         title: page.title || slug,
         content: page.content,
+        folder: cleanFolder || undefined,
         tags: page.tags,
         source: 'user' as const,
         updatedAt: now,
       };
+      const existingFolders = prev.wikiFolders ?? [];
+      const nextFolders =
+        cleanFolder && !existingFolders.includes(cleanFolder)
+          ? [...existingFolders, cleanFolder]
+          : existingFolders;
       return {
         ...prev,
+        wikiFolders: nextFolders,
         wikis: exists
           ? prev.wikis.map((w) => (w.slug === slug ? { ...w, ...nextPage } : w))
           : [nextPage, ...prev.wikis],
       };
     });
     return slug;
+  };
+
+  const handleCreateWikiFolder = (folderName: string) => {
+    const clean = folderName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean) return;
+    setState((prev) => {
+      const current = prev.wikiFolders ?? [];
+      if (current.includes(clean)) return prev;
+      return { ...prev, wikiFolders: [...current, clean] };
+    });
+    announce(`Folder "${clean}" dibuat`);
+  };
+
+  const handleRenameWikiFolder = (oldName: string, newName: string) => {
+    const cleanNew = newName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanNew || cleanNew === oldName) return;
+    setState((prev) => {
+      const nextFolders = Array.from(
+        new Set(
+          (prev.wikiFolders ?? []).map((f) =>
+            f === oldName
+              ? cleanNew
+              : f.startsWith(`${oldName}/`)
+                ? `${cleanNew}${f.slice(oldName.length)}`
+                : f,
+          ),
+        ),
+      );
+      const nextWikis = prev.wikis.map((w) => {
+        if (!w.folder) return w;
+        if (w.folder === oldName) return { ...w, folder: cleanNew };
+        if (w.folder.startsWith(`${oldName}/`)) {
+          return { ...w, folder: `${cleanNew}${w.folder.slice(oldName.length)}` };
+        }
+        return w;
+      });
+      return { ...prev, wikiFolders: nextFolders, wikis: nextWikis };
+    });
+    announce(`Folder "${oldName}" diubah menjadi "${cleanNew}"`);
+  };
+
+  const handleDeleteWikiFolder = (folderName: string) => {
+    setState((prev) => {
+      const nextFolders = (prev.wikiFolders ?? []).filter(
+        (f) => f !== folderName && !f.startsWith(`${folderName}/`),
+      );
+      const nextWikis = prev.wikis.filter(
+        (w) =>
+          w.folder !== folderName &&
+          !(w.folder && w.folder.startsWith(`${folderName}/`)),
+      );
+      return { ...prev, wikiFolders: nextFolders, wikis: nextWikis };
+    });
+    announce(`Folder "${folderName}" beserta catatannya dihapus`);
   };
 
   const handleDeleteWiki = (slug: string) => {
@@ -507,11 +642,23 @@ export default function App({
     const now = new Date().toISOString();
     setState((prev) => {
       const bySlug = new Map(prev.wikis.map((w) => [w.slug, w]));
+      const folderSet = new Set(prev.wikiFolders ?? []);
       for (const page of pages) {
         const slug = slugify(page.slug || page.title);
-        bySlug.set(slug, { ...page, slug, updatedAt: page.updatedAt || now });
+        const cleanFolder = page.folder?.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || undefined;
+        if (cleanFolder) folderSet.add(cleanFolder);
+        bySlug.set(slug, {
+          ...page,
+          slug,
+          folder: cleanFolder,
+          updatedAt: page.updatedAt || now,
+        });
       }
-      return { ...prev, wikis: [...bySlug.values()] };
+      return {
+        ...prev,
+        wikis: [...bySlug.values()],
+        wikiFolders: [...folderSet],
+      };
     });
     if (pages[0]) {
       setSelectedWikiSlug(slugify(pages[0].slug || pages[0].title));
@@ -579,13 +726,36 @@ export default function App({
         selectedAgent: target.selectedAgent,
         features: target.features,
         wikis: target.wikis,
+        wikiFolders: Array.from(
+          new Set(
+            target.wikis
+              .map((w) => w.folder)
+              .filter((f): f is string => Boolean(f)),
+          ),
+        ),
         skills: target.skills,
         mcpLogs: target.mcpLogs,
         savedProjects: [currentSnapshot, ...others],
+        appearance: prev.appearance,
       };
     });
     setSelectedWikiSlug(null);
     announce('Berpindah proyek aktif');
+  };
+
+  const handleRenameActiveProject = (nextName: string) => {
+    const clean = nextName.trim();
+    if (!clean) return;
+    setState((prev) => ({ ...prev, projectName: clean }));
+    announce(`Nama proyek diubah menjadi "${clean}"`);
+  };
+
+  const handleDeleteSavedProject = (projectId: string) => {
+    setState((prev) => ({
+      ...prev,
+      savedProjects: (prev.savedProjects ?? []).filter((p) => p.id !== projectId),
+    }));
+    announce('Proyek tersimpan dihapus');
   };
 
   const handleCreateProject = (name: string) => {
@@ -623,7 +793,9 @@ export default function App({
         ],
         skills: prev.skills,
         mcpLogs: [],
+        wikiFolders: [],
         savedProjects: [currentSnapshot, ...others],
+        appearance: prev.appearance,
       };
     });
     setSelectedWikiSlug('welcome');
@@ -718,7 +890,7 @@ export default function App({
       {desktop && (
         <div
           data-tauri-drag-region
-          className="h-9 w-full pl-3 bg-[#070C1D] border-b border-outline flex items-center justify-between shrink-0 select-none"
+          className="h-9 w-full pl-3 bg-surface-container-low border-b border-outline flex items-center justify-between shrink-0 select-none"
         >
           <div
             data-tauri-drag-region
@@ -760,6 +932,9 @@ export default function App({
         savedProjects={state.savedProjects ?? []}
         onSwitchProject={handleSwitchProject}
         onCreateProject={handleCreateProject}
+        onRenameProject={handleRenameActiveProject}
+        onDeleteSavedProject={handleDeleteSavedProject}
+        onOpenAppearance={() => setAppearanceOpen(true)}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onSyncDriveNow={() => void performDriveSave(false)}
         onReconnectDrive={() => void handleReconnectOrUpgradeDrive()}
@@ -850,6 +1025,7 @@ export default function App({
             wikis={state.wikis}
             skills={state.skills}
             onAddFeature={handleAddFeature}
+            onUpdateFeature={handleUpdateFeature}
             onUpdateFeatureStatus={handleUpdateFeatureStatus}
             onChangeFeatureParent={handleChangeFeatureParent}
             onDeleteFeature={handleDeleteFeature}
@@ -892,10 +1068,14 @@ export default function App({
           <WikiView
             features={state.features}
             wikis={state.wikis}
+            wikiFolders={state.wikiFolders ?? []}
             activeSlug={selectedWikiSlug}
             onSelectSlug={setSelectedWikiSlug}
             onUpsertWiki={handleUpsertWiki}
             onDeleteWiki={handleDeleteWiki}
+            onCreateFolder={handleCreateWikiFolder}
+            onRenameFolder={handleRenameWikiFolder}
+            onDeleteFolder={handleDeleteWikiFolder}
             onViewInGraph={(slug) => {
               setFocusedGraphNodeId(`wiki:${slug}`);
               setActiveTab('graph');
@@ -1040,6 +1220,13 @@ export default function App({
           onAnnounce={announce}
         />
       )}
+
+      <AppearanceModal
+        open={appearanceOpen}
+        appearance={appearance}
+        onChange={handleAppearanceChange}
+        onClose={() => setAppearanceOpen(false)}
+      />
 
       <CommandPalette
         open={paletteOpen}

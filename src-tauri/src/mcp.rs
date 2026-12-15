@@ -158,6 +158,9 @@ pub fn normalize_workspace_state(mut val: Value) -> Value {
     if !obj.contains_key("wikis") || !obj["wikis"].is_array() {
         obj.insert("wikis".to_owned(), json!([]));
     }
+    if !obj.contains_key("wikiFolders") || !obj["wikiFolders"].is_array() {
+        obj.insert("wikiFolders".to_owned(), json!([]));
+    }
     if !obj.contains_key("skills") || !obj["skills"].is_array() {
         obj.insert("skills".to_owned(), json!([]));
     }
@@ -309,7 +312,11 @@ fn tool_definitions() -> Value {
                     "children": { "type": "array", "items": { "type": "object" }, "description": "Daftar sub-fitur bersarang di bawah fitur ini." },
                     "files": { "type": "array", "items": { "type": "string" } },
                     "wikiSlug": { "type": "string" },
-                    "relatedFeatureIds": { "type": "array", "items": { "type": "string" } }
+                    "relatedFeatureIds": { "type": "array", "items": { "type": "string" } },
+                    "startDate": { "type": "string", "description": "Tanggal mulai YYYY-MM-DD." },
+                    "dueDate": { "type": "string", "description": "Tenggat waktu YYYY-MM-DD." },
+                    "priority": { "type": "string", "enum": ["rendah", "sedang", "tinggi"] },
+                    "checklist": { "type": "array", "items": { "type": "object" }, "description": "Daftar sub-task checklist bertanggal." }
                 }
             }
         },
@@ -480,19 +487,54 @@ fn upsert_feature_with_parent(
         })
         .unwrap_or_default();
 
-    let item = json!({
-        "id": id,
-        "title": title,
-        "description": description,
-        "module": module,
-        "status": status,
-        "parentId": parent_val,
-        "files": files,
-        "wikiSlug": if wiki_slug.is_empty() { Value::Null } else { json!(wiki_slug) },
-        "relatedFeatureIds": related,
-        "source": "mcp",
-        "updatedAt": now_iso_stamp(),
-    });
+    let start_date = args["startDate"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let due_date = args["dueDate"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let priority = args["priority"]
+        .as_str()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "rendah" | "sedang" | "tinggi"));
+    let checklist = args["checklist"].as_array().cloned().unwrap_or_default();
+
+    let mut item_obj = serde_json::Map::new();
+    item_obj.insert("id".to_owned(), json!(id));
+    item_obj.insert("title".to_owned(), json!(title));
+    item_obj.insert("description".to_owned(), json!(description));
+    item_obj.insert("module".to_owned(), json!(module));
+    item_obj.insert("status".to_owned(), json!(status));
+    item_obj.insert("parentId".to_owned(), parent_val);
+    item_obj.insert("files".to_owned(), json!(files));
+    item_obj.insert(
+        "wikiSlug".to_owned(),
+        if wiki_slug.is_empty() {
+            Value::Null
+        } else {
+            json!(wiki_slug)
+        },
+    );
+    item_obj.insert("relatedFeatureIds".to_owned(), json!(related));
+    if let Some(sd) = start_date {
+        item_obj.insert("startDate".to_owned(), json!(sd));
+    }
+    if let Some(dd) = due_date {
+        item_obj.insert("dueDate".to_owned(), json!(dd));
+    }
+    if let Some(pr) = priority {
+        item_obj.insert("priority".to_owned(), json!(pr));
+    }
+    if !checklist.is_empty() {
+        item_obj.insert("checklist".to_owned(), Value::Array(checklist));
+    }
+    item_obj.insert("source".to_owned(), json!("mcp"));
+    item_obj.insert("updatedAt".to_owned(), json!(now_iso_stamp()));
+    let item = Value::Object(item_obj);
 
     let features = state["features"].as_array_mut().expect("features array");
     if let Some(existing) = features.iter_mut().find(|f| {
@@ -545,6 +587,11 @@ fn upsert_wiki_in_state(state: &mut Value, args: &Value) -> Value {
         .map(slugify)
         .unwrap_or_else(|| slugify(title));
     let content = args["content"].as_str().unwrap_or("").to_owned();
+    let folder = args["folder"]
+        .as_str()
+        .map(|s| s.trim().replace('\\', "/"))
+        .map(|s| s.trim_matches('/').to_owned())
+        .filter(|s| !s.is_empty());
     let tags = args["tags"]
         .as_array()
         .map(|arr| {
@@ -555,14 +602,25 @@ fn upsert_wiki_in_state(state: &mut Value, args: &Value) -> Value {
         })
         .unwrap_or_default();
 
-    let page = json!({
-        "slug": slug,
-        "title": title,
-        "content": content,
-        "tags": tags,
-        "source": "mcp",
-        "updatedAt": now_iso_stamp(),
-    });
+    let mut page_obj = serde_json::Map::new();
+    page_obj.insert("slug".to_owned(), json!(slug));
+    page_obj.insert("title".to_owned(), json!(title));
+    page_obj.insert("content".to_owned(), json!(content));
+    if let Some(ref f) = folder {
+        page_obj.insert("folder".to_owned(), json!(f));
+    }
+    page_obj.insert("tags".to_owned(), json!(tags));
+    page_obj.insert("source".to_owned(), json!("mcp"));
+    page_obj.insert("updatedAt".to_owned(), json!(now_iso_stamp()));
+    let page = Value::Object(page_obj);
+
+    if let Some(ref f) = folder {
+        if let Some(folders) = state["wikiFolders"].as_array_mut() {
+            if !folders.iter().any(|v| v.as_str() == Some(f.as_str())) {
+                folders.push(json!(f));
+            }
+        }
+    }
 
     let wikis = state["wikis"].as_array_mut().expect("wikis array");
     if let Some(existing) = wikis.iter_mut().find(|w| w["slug"].as_str() == Some(slug.as_str())) {

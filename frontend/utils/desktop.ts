@@ -57,9 +57,16 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
     selectedAgent: obj.selectedAgent ?? starter.selectedAgent,
     features,
     wikis: hasWikis ? obj.wikis! : starter.wikis,
+    wikiFolders: Array.isArray(obj.wikiFolders)
+      ? obj.wikiFolders.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+      : [],
     skills: hasSkills ? obj.skills! : starter.skills,
     mcpLogs: Array.isArray(obj.mcpLogs) ? obj.mcpLogs : starter.mcpLogs,
     savedProjects: Array.isArray(obj.savedProjects) ? obj.savedProjects : [],
+    appearance:
+      obj.appearance && typeof obj.appearance === 'object'
+        ? obj.appearance
+        : undefined,
   };
 }
 

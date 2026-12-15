@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -15,6 +17,7 @@ import {
   FileCode2,
   FolderTree,
   Network,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -24,6 +27,7 @@ import {
 } from 'lucide-react';
 import type {
   FeatureItem,
+  FeaturePriority,
   FeatureStatus,
   SkillItem,
   WikiPage,
@@ -37,6 +41,7 @@ import {
   nextFeatureStatus,
 } from '../utils/flowmingo';
 import { buildFeatureWorkPrompt } from '../utils/generators';
+import { FeatureDetailModal } from './FeatureDetailModal';
 
 interface FeaturesViewProps {
   projectName: string;
@@ -49,7 +54,10 @@ interface FeaturesViewProps {
     status: FeatureStatus;
     description: string;
     parentId?: string | null;
+    dueDate?: string;
+    priority?: FeaturePriority;
   }) => void;
+  onUpdateFeature?: (updated: FeatureItem) => void;
   onUpdateFeatureStatus: (id: string, status: FeatureStatus) => void;
   onChangeFeatureParent?: (id: string, parentId: string | null) => void;
   onDeleteFeature: (id: string) => void;
@@ -85,6 +93,7 @@ export function FeaturesView({
   wikis = [],
   skills = [],
   onAddFeature,
+  onUpdateFeature,
   onUpdateFeatureStatus,
   onChangeFeatureParent,
   onDeleteFeature,
@@ -97,12 +106,20 @@ export function FeaturesView({
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [copiedFeatureId, setCopiedFeatureId] = useState<string | null>(null);
+  const [editingFeatureId, setEditingFeatureId] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState('Umum');
   const [newStatus, setNewStatus] = useState<FeatureStatus>('belum');
+  const [newPriority, setNewPriority] = useState<FeaturePriority>('sedang');
+  const [newDueDate, setNewDueDate] = useState('');
   const [newParentId, setNewParentId] = useState<string>('');
   const [newDescription, setNewDescription] = useState('');
+
+  const editingFeature = editingFeatureId
+    ? features.find((f) => f.id === editingFeatureId) ?? null
+    : null;
+  const todayIso = new Date().toISOString().slice(0, 10);
 
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -182,6 +199,8 @@ export function FeaturesView({
       status: newStatus,
       description: newDescription.trim(),
       parentId: newParentId || null,
+      dueDate: newDueDate || undefined,
+      priority: newPriority,
     });
     if (newParentId) {
       setCollapsedIds((prev) => {
@@ -192,6 +211,8 @@ export function FeaturesView({
     }
     setNewTitle('');
     setNewDescription('');
+    setNewDueDate('');
+    setNewPriority('sedang');
     setNewStatus('belum');
   }
 
@@ -312,19 +333,76 @@ export function FeaturesView({
             </div>
           </div>
 
-          {/* Feature Title, Description & Files */}
+          {/* Feature Title, Description, Trello Dates/Checklist & Files */}
           <div className={isRoot ? 'pl-8' : 'pl-7'}>
-            <h2
-              className={`font-title ${
-                isRoot ? 'text-title-md' : 'text-title-sm'
-              } text-on-surface`}
-            >
-              {feat.title}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingFeatureId(feat.id)}
+                className={`text-left font-title ${
+                  isRoot ? 'text-title-md' : 'text-title-sm'
+                } text-on-surface hover:text-primary transition-colors cursor-pointer`}
+              >
+                {feat.title}
+              </button>
+              {feat.priority && (
+                <span
+                  className={`px-1.5 py-0.5 rounded font-code text-[10px] uppercase border ${
+                    feat.priority === 'tinggi'
+                      ? 'bg-error/15 text-error border-error/40'
+                      : feat.priority === 'rendah'
+                        ? 'bg-surface-container-high text-on-surface-variant border-outline'
+                        : 'bg-burnt-orange-tint/40 text-primary border-primary/40'
+                  }`}
+                >
+                  {feat.priority}
+                </span>
+              )}
+            </div>
             {feat.description && (
               <p className="font-body text-body-sm text-on-surface-variant mt-1">
                 {feat.description}
               </p>
+            )}
+
+            {(feat.startDate || feat.dueDate || (feat.checklist && feat.checklist.length > 0)) && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {feat.startDate && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant">
+                    <Calendar className="w-3 h-3" aria-hidden="true" />
+                    <span>Mulai: {feat.startDate}</span>
+                  </span>
+                )}
+                {feat.dueDate && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-code text-[11px] ${
+                      feat.status === 'selesai'
+                        ? 'bg-success-container/70 text-on-success-container border-success/40'
+                        : feat.dueDate < todayIso
+                          ? 'bg-error/15 text-error border-error/40'
+                          : feat.dueDate === todayIso
+                            ? 'bg-burnt-orange-tint/60 text-primary border-primary/50'
+                            : 'bg-surface-container-low text-on-surface-variant border-outline'
+                    }`}
+                  >
+                    <Calendar className="w-3 h-3" aria-hidden="true" />
+                    <span>Tenggat: {feat.dueDate}</span>
+                  </span>
+                )}
+                {feat.checklist && feat.checklist.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingFeatureId(feat.id)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline hover:border-primary/60 font-code text-[11px] text-on-surface-variant cursor-pointer"
+                  >
+                    <CheckSquare className="w-3 h-3 text-success" aria-hidden="true" />
+                    <span>
+                      {feat.checklist.filter((c) => c.done).length}/
+                      {feat.checklist.length} tugas
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
 
             {feat.files.length > 0 && (
@@ -382,6 +460,14 @@ export function FeaturesView({
                 <span>
                   {copiedFeatureId === feat.id ? 'Prompt Tersalin!' : 'Prompt AI'}
                 </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingFeatureId(feat.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary/60 font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Edit</span>
               </button>
               <button
                 type="button"
@@ -604,18 +690,48 @@ export function FeaturesView({
         </div>
 
         {newTitle.trim().length > 0 && (
-          <div>
-            <label htmlFor="quick-feature-desc" className="sr-only-live">
-              Catatan singkat fitur (opsional)
-            </label>
-            <input
-              id="quick-feature-desc"
-              type="text"
-              value={newDescription}
-              onChange={(e) => setNewDescription(e.target.value)}
-              placeholder="Catatan singkat / kriteria selesai (opsional)..."
-              className="w-full rounded-md bg-surface-container-low border border-outline px-gutter-md py-1.5 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm">
+            <div className="sm:col-span-7">
+              <label htmlFor="quick-feature-desc" className="sr-only-live">
+                Catatan singkat fitur (opsional)
+              </label>
+              <input
+                id="quick-feature-desc"
+                type="text"
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+                placeholder="Catatan singkat / kriteria selesai (opsional)..."
+                className="w-full rounded-md bg-surface-container-low border border-outline px-gutter-md py-1.5 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              />
+            </div>
+            <div className="sm:col-span-3">
+              <label htmlFor="quick-feature-due" className="sr-only-live">
+                Tenggat waktu (opsional)
+              </label>
+              <input
+                id="quick-feature-due"
+                type="date"
+                value={newDueDate}
+                onChange={(e) => setNewDueDate(e.target.value)}
+                title="Tenggat waktu fitur (opsional)"
+                className="w-full rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-code text-body-sm text-on-surface"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="quick-feature-priority" className="sr-only-live">
+                Prioritas
+              </label>
+              <select
+                id="quick-feature-priority"
+                value={newPriority}
+                onChange={(e) => setNewPriority(e.target.value as FeaturePriority)}
+                className="w-full rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-label text-label-sm text-on-surface"
+              >
+                <option value="rendah">Rendah</option>
+                <option value="sedang">Sedang</option>
+                <option value="tinggi">Tinggi</option>
+              </select>
+            </div>
           </div>
         )}
       </form>
@@ -721,6 +837,16 @@ export function FeaturesView({
         <ul aria-label="Pohon fitur root" className="flex flex-col gap-gutter-md">
           {treeNodes.map((rootNode) => renderTreeNode(rootNode))}
         </ul>
+      )}
+
+      {editingFeature && onUpdateFeature && (
+        <FeatureDetailModal
+          feature={editingFeature}
+          allFeatures={features}
+          onSave={onUpdateFeature}
+          onDelete={onDeleteFeature}
+          onClose={() => setEditingFeatureId(null)}
+        />
       )}
     </div>
   );

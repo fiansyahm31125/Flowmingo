@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  CopyPlus,
   Cpu,
   FileText,
   FolderOutput,
@@ -306,6 +307,27 @@ export function SkillsView({
                     <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
                   <span>{copiedKey === 'skill-md' ? 'Tersalin!' : 'Salin SKILL.md'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const copyName = `${currentSkill.name}-copy`;
+                    const newId = onUpsertSkill({
+                      name: copyName,
+                      description: currentSkill.description,
+                      triggers: [...currentSkill.triggers],
+                      instructions: currentSkill.instructions,
+                      tags: [...currentSkill.tags],
+                      linkedModules: [...currentSkill.linkedModules],
+                    });
+                    setSelectedId(newId);
+                    onAnnounce(`Skill "${currentSkill.name}" diduplikasi`);
+                  }}
+                  title="Duplikasi skill ini"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant font-label text-label-sm hover:border-primary hover:text-primary cursor-pointer"
+                >
+                  <CopyPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Duplikat</span>
                 </button>
                 <button
                   type="button"
