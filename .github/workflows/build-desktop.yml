@@ -116,6 +116,13 @@ jobs:
             echo "::error::Missing repository secret: TAURI_SIGNING_PRIVATE_KEY"
             exit 1
           fi
+          if [[ -z "${FLOWMINGO_GOOGLE_CLIENT_ID:-}" ]]; then
+            echo "::error::Missing repository secret: FLOWMINGO_GOOGLE_CLIENT_ID (required so end-users do not have to configure Google OAuth manually)"
+            exit 1
+          fi
+          if [[ -z "${FLOWMINGO_GOOGLE_CLIENT_SECRET:-}" ]]; then
+            echo "::warning::Repository secret FLOWMINGO_GOOGLE_CLIENT_SECRET is empty; Google Desktop OAuth token exchange may fail if your OAuth client expects a secret."
+          fi
           npm run tauri -- build --bundles ${{ matrix.bundles }} -- --locked
       - name: Stage installer
         shell: bash

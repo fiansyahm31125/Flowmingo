@@ -388,7 +388,7 @@ function handleLocalJsonRpc(req) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } },
-        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.15' },
+        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.16' },
       },
     };
   }

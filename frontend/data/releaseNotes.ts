@@ -22,6 +22,19 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.16',
+    title: 'Google OAuth Tertanam Otomatis di Installer Rilis',
+    date: '2026-12-16',
+    summary:
+      'Menanamkan kredensial Google Desktop OAuth langsung pada build rilis dan menambahkan validasi di workflow GitHub Actions agar pengguna tidak perlu mengisi Client ID secara manual.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Workflow build rilis kini memvalidasi secret FLOWMINGO_GOOGLE_CLIENT_ID agar setiap installer membawa konfigurasi Google OAuth bawaan.',
+      },
+    ],
+  },
+  {
     version: '0.1.15',
     title: 'Tata Letak Tanpa Scroll Ganda & Graph Fokus Wiki Saja',
     date: '2026-12-15',
