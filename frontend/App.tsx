@@ -671,7 +671,8 @@ export default function App({
   const handleMoveWiki = (
     slug: string,
     targetFolder: string,
-    beforeSlug?: string,
+    targetSlug?: string,
+    position: 'before' | 'after' = 'before',
   ) => {
     const cleanFolder = targetFolder
       .trim()
@@ -687,13 +688,14 @@ export default function App({
       };
       const without = prev.wikis.filter((w) => w.slug !== slug);
       let nextWikis: WikiPage[];
-      if (beforeSlug) {
-        const idx = without.findIndex((w) => w.slug === beforeSlug);
+      if (targetSlug) {
+        const idx = without.findIndex((w) => w.slug === targetSlug);
         if (idx >= 0) {
+          const insertAt = position === 'after' ? idx + 1 : idx;
           nextWikis = [
-            ...without.slice(0, idx),
+            ...without.slice(0, insertAt),
             updatedNote,
-            ...without.slice(idx),
+            ...without.slice(insertAt),
           ];
         } else {
           nextWikis = [...without, updatedNote];
@@ -714,22 +716,66 @@ export default function App({
     );
   };
 
-  const handleMoveFolder = (
+  const handleReorderFolder = (
     sourceFolder: string,
-    targetParentFolder: string | null,
+    targetFolder: string | null,
+    position: 'before' | 'after' | 'inside',
   ) => {
-    const leafName = sourceFolder.split('/').pop() || sourceFolder;
-    const cleanTarget = targetParentFolder
-      ? targetParentFolder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-      : '';
-    const nextPath = cleanTarget ? `${cleanTarget}/${leafName}` : leafName;
+    if (targetFolder === null) {
+      const leafName = sourceFolder.split('/').pop() || sourceFolder;
+      if (leafName !== sourceFolder) {
+        handleRenameWikiFolder(sourceFolder, leafName);
+      } else {
+        setState((prev) => {
+          const list = Array.from(
+            new Set([
+              ...(prev.wikiFolders ?? []),
+              ...prev.wikis.map((w) => w.folder).filter((f): f is string => Boolean(f)),
+            ]),
+          );
+          const without = list.filter((f) => f !== sourceFolder);
+          return { ...prev, wikiFolders: [...without, sourceFolder] };
+        });
+      }
+      return;
+    }
+
     if (
-      nextPath === sourceFolder ||
-      (cleanTarget && cleanTarget.startsWith(`${sourceFolder}/`))
+      sourceFolder === targetFolder ||
+      targetFolder.startsWith(`${sourceFolder}/`)
     ) {
       return;
     }
-    handleRenameWikiFolder(sourceFolder, nextPath);
+
+    if (position === 'inside') {
+      const leafName = sourceFolder.split('/').pop() || sourceFolder;
+      const nextPath = `${targetFolder}/${leafName}`;
+      if (nextPath !== sourceFolder) {
+        handleRenameWikiFolder(sourceFolder, nextPath);
+      }
+      return;
+    }
+
+    // Reorder before/after targetFolder in wikiFolders
+    setState((prev) => {
+      const list = Array.from(
+        new Set([
+          ...(prev.wikiFolders ?? []),
+          ...prev.wikis.map((w) => w.folder).filter((f): f is string => Boolean(f)),
+        ]),
+      );
+      const without = list.filter((f) => f !== sourceFolder);
+      const idx = without.indexOf(targetFolder);
+      if (idx < 0) return prev;
+      const insertAt = position === 'after' ? idx + 1 : idx;
+      const nextFolders = [
+        ...without.slice(0, insertAt),
+        sourceFolder,
+        ...without.slice(insertAt),
+      ];
+      return { ...prev, wikiFolders: nextFolders };
+    });
+    announce(`Urutan folder "${sourceFolder}" diperbarui`);
   };
 
   const handleDeleteWiki = (slug: string) => {
@@ -1226,7 +1272,7 @@ export default function App({
             onRenameFolder={handleRenameWikiFolder}
             onDeleteFolder={handleDeleteWikiFolder}
             onMoveWiki={handleMoveWiki}
-            onMoveFolder={handleMoveFolder}
+            onReorderFolder={handleReorderFolder}
             onViewInGraph={(slug) => {
               setFocusedGraphNodeId(`wiki:${slug}`);
               setActiveTab('graph');

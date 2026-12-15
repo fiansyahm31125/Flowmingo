@@ -1,4 +1,5 @@
-import { Fragment, useMemo, useRef, useState } from 'react';
+import { Fragment, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,6 +11,7 @@ import {
   ChevronRight,
   Cpu,
   ExternalLink,
+  FileText,
   Folder,
   FolderInput,
   FolderOpen,
@@ -58,8 +60,17 @@ interface WikiViewProps {
   onCreateFolder?: (folderName: string) => void;
   onRenameFolder?: (oldName: string, newName: string) => void;
   onDeleteFolder?: (folderName: string) => void;
-  onMoveWiki?: (slug: string, targetFolder: string, beforeSlug?: string) => void;
-  onMoveFolder?: (sourceFolder: string, targetFolder: string | null) => void;
+  onMoveWiki?: (
+    slug: string,
+    targetFolder: string,
+    targetSlug?: string,
+    position?: 'before' | 'after',
+  ) => void;
+  onReorderFolder?: (
+    sourceFolder: string,
+    targetFolder: string | null,
+    position: 'before' | 'after' | 'inside',
+  ) => void;
   onViewInGraph: (slug: string) => void;
   onOpenShareModal?: () => void;
   onImportObsidianVault?: () => void;
@@ -102,7 +113,7 @@ export function WikiView({
   onRenameFolder,
   onDeleteFolder,
   onMoveWiki,
-  onMoveFolder,
+  onReorderFolder,
   onViewInGraph,
   onOpenShareModal,
   onImportObsidianVault,
@@ -114,14 +125,34 @@ export function WikiView({
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [targetFolder, setTargetFolder] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  type DragItem =
+    | { kind: 'wiki'; slug: string; label: string }
+    | { kind: 'folder'; folder: string; label: string };
+  type DropTarget =
+    | { kind: 'root' }
+    | { kind: 'folder'; folder: string; position: 'before' | 'after' | 'inside' }
+    | { kind: 'wiki'; slug: string; folder: string; position: 'before' | 'after' };
+
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [draggingItem, setDraggingItem] = useState<
-    | { kind: 'wiki'; slug: string }
-    | { kind: 'folder'; folder: string }
-    | null
-  >(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [draggingItem, setDraggingItem] = useState<DragItem | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const gestureRef = useRef<{
+    item: DragItem;
+    pointer: number;
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    active: boolean;
+    frame: number;
+  } | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -173,6 +204,161 @@ export function WikiView({
     }
   }
 
+  function targetAt(x: number, y: number, item: DragItem): DropTarget | null {
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !treeRef.current?.contains(hit)) return null;
+    if (hit.closest('[data-wiki-root-drop]')) return { kind: 'root' };
+
+    const noteRow = hit.closest<HTMLElement>('[data-wiki-note-drop]');
+    if (noteRow && item.kind === 'wiki') {
+      const slug = noteRow.dataset.wikiNoteDrop;
+      const folder = noteRow.dataset.wikiNoteFolder ?? '';
+      if (slug && slug !== item.slug) {
+        const bounds = noteRow.getBoundingClientRect();
+        const offset = (y - bounds.top) / Math.max(1, bounds.height);
+        return {
+          kind: 'wiki',
+          slug,
+          folder,
+          position: offset < 0.5 ? 'before' : 'after',
+        };
+      }
+    }
+
+    const folderRow = hit.closest<HTMLElement>('[data-wiki-folder-drop]');
+    const folder = folderRow?.dataset.wikiFolderDrop;
+    if (folderRow && folder) {
+      if (
+        item.kind === 'folder' &&
+        (item.folder === folder || folder.startsWith(`${item.folder}/`))
+      ) {
+        return null;
+      }
+      if (item.kind === 'wiki') {
+        return { kind: 'folder', folder, position: 'inside' };
+      }
+      const bounds = folderRow.getBoundingClientRect();
+      const offset = (y - bounds.top) / Math.max(1, bounds.height);
+      return {
+        kind: 'folder',
+        folder,
+        position: offset < 0.28 ? 'before' : offset > 0.72 ? 'after' : 'inside',
+      };
+    }
+
+    return null;
+  }
+
+  function isSameTarget(a: DropTarget | null, b: DropTarget | null): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.kind !== b.kind) return false;
+    if (a.kind === 'root') return true;
+    if (a.kind === 'folder' && b.kind === 'folder') {
+      return a.folder === b.folder && a.position === b.position;
+    }
+    if (a.kind === 'wiki' && b.kind === 'wiki') {
+      return a.slug === b.slug && a.position === b.position && a.folder === b.folder;
+    }
+    return false;
+  }
+
+  function drawDrag() {
+    const drag = gestureRef.current;
+    const list = treeRef.current;
+    if (!drag?.active || !list) return;
+    const bounds = list.getBoundingClientRect();
+    if (
+      drag.x >= bounds.left &&
+      drag.x <= bounds.right &&
+      drag.y >= bounds.top &&
+      drag.y <= bounds.bottom
+    ) {
+      const zone = Math.min(42, bounds.height / 3);
+      const edge =
+        Math.max(0, zone - (bounds.bottom - drag.y)) -
+        Math.max(0, zone - (drag.y - bounds.top));
+      if (edge) list.scrollTop += edge / 4;
+    }
+    if (previewRef.current) {
+      previewRef.current.style.transform = `translate3d(${drag.x - drag.offsetX}px, ${drag.y - drag.offsetY}px, 0)`;
+      previewRef.current.style.visibility = 'visible';
+    }
+    const target = targetAt(drag.x, drag.y, drag.item);
+    setDropTarget((cur) => (isSameTarget(cur, target) ? cur : target));
+    drag.frame = requestAnimationFrame(drawDrag);
+  }
+
+  function cancelDrag() {
+    if (gestureRef.current) cancelAnimationFrame(gestureRef.current.frame);
+    gestureRef.current = null;
+    setDraggingItem(null);
+    setDropTarget(null);
+  }
+
+  useEffect(() => {
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && gestureRef.current?.active) {
+        e.preventDefault();
+        cancelDrag();
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    window.addEventListener('blur', cancelDrag);
+    return () => {
+      window.removeEventListener('keydown', onEscape, true);
+      window.removeEventListener('blur', cancelDrag);
+      if (gestureRef.current) cancelAnimationFrame(gestureRef.current.frame);
+    };
+  }, []);
+
+  function handleTreePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = gestureRef.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.active || Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) {
+      return;
+    }
+    drag.active = true;
+    suppressClickRef.current = true;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore pointer capture errors on synthetic events
+    }
+    setDraggingItem(drag.item);
+    drag.frame = requestAnimationFrame(drawDrag);
+  }
+
+  function handleTreePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = gestureRef.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const target = drag.active ? targetAt(event.clientX, event.clientY, drag.item) : null;
+    const item = drag.item;
+    cancelDrag();
+    if (!target) return;
+
+    if (item.kind === 'wiki') {
+      if (target.kind === 'root') {
+        onMoveWiki?.(item.slug, '');
+      } else if (target.kind === 'folder') {
+        onMoveWiki?.(item.slug, target.folder);
+        setCollapsedFolders((p) => ({ ...p, [target.folder]: false }));
+      } else if (target.kind === 'wiki') {
+        onMoveWiki?.(item.slug, target.folder, target.slug, target.position);
+      }
+    } else if (item.kind === 'folder') {
+      if (target.kind === 'root') {
+        onReorderFolder?.(item.folder, null, 'after');
+      } else if (target.kind === 'folder') {
+        onReorderFolder?.(item.folder, target.folder, target.position);
+        if (target.position === 'inside') {
+          setCollapsedFolders((p) => ({ ...p, [target.folder]: false }));
+        }
+      }
+    }
+  }
+
   const allFolders = useMemo(() => {
     const set = new Set<string>();
     for (const f of wikiFolders) {
@@ -183,7 +369,7 @@ export function WikiView({
       const clean = (w.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
       if (clean) set.add(clean);
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
+    return [...set];
   }, [wikiFolders, wikis]);
 
   const filteredPages = useMemo(() => {
@@ -576,74 +762,77 @@ export function WikiView({
           />
         </div>
 
-        <ul className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
-          {/* Obsidian Folder Tree with PostDove-style Drag & Drop */}
+        <div
+          ref={treeRef}
+          onPointerDownCapture={() => {
+            suppressClickRef.current = false;
+          }}
+          onPointerMove={handleTreePointerMove}
+          onPointerUp={handleTreePointerUp}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={(e) => {
+            if (e.target === e.currentTarget) cancelDrag();
+          }}
+          onClickCapture={(e) => {
+            if (!suppressClickRef.current || e.detail === 0) return;
+            suppressClickRef.current = false;
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1 select-none"
+        >
+          {/* Obsidian Folder Tree with PostDove-grade Pointer Drag & Drop */}
           {allFolders.map((folder) => {
             const folderPages = pagesByFolder.get(folder) ?? [];
             const isCollapsed = Boolean(collapsedFolders[folder]);
             const isRenaming = renamingFolder === folder;
-            const folderDropKey = `folder:${folder}`;
-            const isFolderDropActive = dropTarget === folderDropKey;
+            const folderPosition =
+              dropTarget?.kind === 'folder' && dropTarget.folder === folder
+                ? dropTarget.position
+                : undefined;
             const isDraggingThisFolder =
               draggingItem?.kind === 'folder' && draggingItem.folder === folder;
             return (
-              <li
+              <div
                 key={`folder:${folder}`}
-                className={`flex flex-col gap-0.5 ${isDraggingThisFolder ? 'opacity-50' : ''}`}
+                className={`flex flex-col gap-0.5 ${isDraggingThisFolder ? 'opacity-40' : ''}`}
               >
                 <div
-                  draggable={!isRenaming && Boolean(onMoveFolder)}
-                  onDragStart={(e) => {
-                    if (isRenaming) return;
-                    setDraggingItem({ kind: 'folder', folder });
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', `folder:${folder}`);
+                  data-wiki-folder-drop={folder}
+                  onPointerDown={(e) => {
+                    if (isRenaming || !onReorderFolder || !e.isPrimary || e.button !== 0) return;
+                    if ((e.target as Element).closest('button:not([data-folder-grip])')) return;
+                    const bounds = e.currentTarget.getBoundingClientRect();
+                    gestureRef.current = {
+                      item: { kind: 'folder', folder, label: folder },
+                      pointer: e.pointerId,
+                      x: e.clientX,
+                      y: e.clientY,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      offsetX: e.clientX - bounds.left,
+                      offsetY: e.clientY - bounds.top,
+                      width: bounds.width,
+                      active: false,
+                      frame: 0,
+                    };
                   }}
-                  onDragEnd={() => {
-                    setDraggingItem(null);
-                    setDropTarget(null);
-                  }}
-                  onDragOver={(e) => {
-                    if (!draggingItem) return;
-                    if (
-                      draggingItem.kind === 'folder' &&
-                      (draggingItem.folder === folder ||
-                        folder.startsWith(`${draggingItem.folder}/`))
-                    ) {
-                      return;
-                    }
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    if (dropTarget !== folderDropKey) setDropTarget(folderDropKey);
-                  }}
-                  onDragLeave={() => {
-                    if (dropTarget === folderDropKey) setDropTarget(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDropTarget(null);
-                    if (!draggingItem) return;
-                    if (draggingItem.kind === 'wiki') {
-                      onMoveWiki?.(draggingItem.slug, folder);
-                      setCollapsedFolders((p) => ({ ...p, [folder]: false }));
-                    } else if (
-                      draggingItem.kind === 'folder' &&
-                      draggingItem.folder !== folder &&
-                      !folder.startsWith(`${draggingItem.folder}/`)
-                    ) {
-                      onMoveFolder?.(draggingItem.folder, folder);
-                      setCollapsedFolders((p) => ({ ...p, [folder]: false }));
-                    }
-                    setDraggingItem(null);
-                  }}
-                  className={`flex items-center gap-1 rounded-md px-1.5 py-1 group transition-colors ${
-                    isFolderDropActive
-                      ? 'bg-primary/15 ring-2 ring-primary'
+                  className={`relative flex items-center gap-1 rounded-md px-1.5 py-1 group transition-colors ${
+                    folderPosition === 'inside'
+                      ? 'bg-primary/15 outline outline-1 -outline-offset-1 outline-primary'
                       : 'hover:bg-surface-container-low'
                   }`}
                 >
+                  {(folderPosition === 'before' || folderPosition === 'after') && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-1.5 right-1.5 h-0.5 bg-primary rounded-full ${
+                        folderPosition === 'before' ? 'top-0' : 'bottom-0'
+                      }`}
+                    />
+                  )}
                   <GripVertical
-                    className="w-3 h-3 text-on-surface-variant/45 group-hover:text-on-surface-variant shrink-0 cursor-grab"
+                    className="w-3 h-3 text-on-surface-variant/45 group-hover:text-on-surface-variant shrink-0 cursor-grab active:cursor-grabbing"
                     aria-hidden="true"
                   />
                   <button
@@ -698,9 +887,10 @@ export function WikiView({
                     <>
                       <button
                         type="button"
+                        data-folder-grip="true"
                         onClick={() => setTargetFolder(folder)}
-                        className="flex-1 text-left font-title text-[12.5px] text-on-surface truncate cursor-pointer"
-                        title={`Folder ${folder} (${folderPages.length} catatan)`}
+                        className="flex-1 text-left font-title text-[12.5px] text-on-surface truncate cursor-grab active:cursor-grabbing touch-none"
+                        title={`Folder ${folder} (${folderPages.length} catatan) — seret untuk memindahkan`}
                       >
                         {folder}
                       </button>
@@ -746,57 +936,54 @@ export function WikiView({
                 </div>
 
                 {!isCollapsed && folderPages.length > 0 && (
-                  <ul className="ml-3 pl-2 border-l border-outline flex flex-col gap-0.5">
+                  <div className="ml-3 pl-2 border-l border-outline flex flex-col gap-0.5">
                     {folderPages.map((page) => {
                       const isSelected = page.slug === currentSlug;
-                      const noteDropKey = `wiki:${page.slug}`;
-                      const isNoteDropActive = dropTarget === noteDropKey;
+                      const notePos =
+                        dropTarget?.kind === 'wiki' && dropTarget.slug === page.slug
+                          ? dropTarget.position
+                          : undefined;
                       const isDraggingNote =
                         draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
                       return (
-                        <li
+                        <div
                           key={page.slug}
-                          draggable={Boolean(onMoveWiki)}
-                          onDragStart={(e) => {
-                            e.stopPropagation();
-                            setDraggingItem({ kind: 'wiki', slug: page.slug });
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', `wiki:${page.slug}`);
+                          data-wiki-note-drop={page.slug}
+                          data-wiki-note-folder={folder}
+                          onPointerDown={(e) => {
+                            if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
+                            const bounds = e.currentTarget.getBoundingClientRect();
+                            gestureRef.current = {
+                              item: { kind: 'wiki', slug: page.slug, label: page.title },
+                              pointer: e.pointerId,
+                              x: e.clientX,
+                              y: e.clientY,
+                              startX: e.clientX,
+                              startY: e.clientY,
+                              offsetX: e.clientX - bounds.left,
+                              offsetY: e.clientY - bounds.top,
+                              width: bounds.width,
+                              active: false,
+                              frame: 0,
+                            };
                           }}
-                          onDragEnd={() => {
-                            setDraggingItem(null);
-                            setDropTarget(null);
-                          }}
-                          onDragOver={(e) => {
-                            if (draggingItem?.kind !== 'wiki' || draggingItem.slug === page.slug) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (dropTarget !== noteDropKey) setDropTarget(noteDropKey);
-                          }}
-                          onDragLeave={() => {
-                            if (dropTarget === noteDropKey) setDropTarget(null);
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDropTarget(null);
-                            if (draggingItem?.kind === 'wiki' && draggingItem.slug !== page.slug) {
-                              onMoveWiki?.(draggingItem.slug, folder, page.slug);
-                            }
-                            setDraggingItem(null);
-                          }}
-                          className={`${isDraggingNote ? 'opacity-45' : ''} ${
-                            isNoteDropActive ? 'border-t-2 border-t-primary pt-0.5' : ''
-                          }`}
+                          className={`relative ${isDraggingNote ? 'opacity-40' : ''}`}
                         >
+                          {(notePos === 'before' || notePos === 'after') && (
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
+                                notePos === 'before' ? 'top-0' : 'bottom-0'
+                              }`}
+                            />
+                          )}
                           <button
                             type="button"
                             onClick={() => {
                               setCreatedBanner(null);
                               navigateToSlug(page.slug);
                             }}
-                            className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-pointer group ${
+                            className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-grab active:cursor-grabbing touch-none group ${
                               isSelected
                                 ? 'bg-surface-container-high border-primary/70 text-on-surface'
                                 : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
@@ -805,7 +992,7 @@ export function WikiView({
                             <div className="flex items-center justify-between gap-1.5">
                               <span className="flex items-center gap-1 min-w-0">
                                 <GripVertical
-                                  className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0 cursor-grab"
+                                  className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
                                   aria-hidden="true"
                                 />
                                 <span className="font-title text-[12.5px] truncate">
@@ -819,63 +1006,63 @@ export function WikiView({
                               )}
                             </div>
                           </button>
-                        </li>
+                        </div>
                       );
                     })}
-                  </ul>
+                  </div>
                 )}
-              </li>
+              </div>
             );
           })}
 
           {/* Root-level Notes */}
           {rootPages.map((page) => {
             const isSelected = page.slug === currentSlug;
-            const noteDropKey = `wiki:${page.slug}`;
-            const isNoteDropActive = dropTarget === noteDropKey;
+            const notePos =
+              dropTarget?.kind === 'wiki' && dropTarget.slug === page.slug
+                ? dropTarget.position
+                : undefined;
             const isDraggingNote =
               draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
             return (
-              <li
+              <div
                 key={page.slug}
-                draggable={Boolean(onMoveWiki)}
-                onDragStart={(e) => {
-                  setDraggingItem({ kind: 'wiki', slug: page.slug });
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', `wiki:${page.slug}`);
+                data-wiki-note-drop={page.slug}
+                data-wiki-note-folder=""
+                onPointerDown={(e) => {
+                  if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
+                  const bounds = e.currentTarget.getBoundingClientRect();
+                  gestureRef.current = {
+                    item: { kind: 'wiki', slug: page.slug, label: page.title },
+                    pointer: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    offsetX: e.clientX - bounds.left,
+                    offsetY: e.clientY - bounds.top,
+                    width: bounds.width,
+                    active: false,
+                    frame: 0,
+                  };
                 }}
-                onDragEnd={() => {
-                  setDraggingItem(null);
-                  setDropTarget(null);
-                }}
-                onDragOver={(e) => {
-                  if (draggingItem?.kind !== 'wiki' || draggingItem.slug === page.slug) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  if (dropTarget !== noteDropKey) setDropTarget(noteDropKey);
-                }}
-                onDragLeave={() => {
-                  if (dropTarget === noteDropKey) setDropTarget(null);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDropTarget(null);
-                  if (draggingItem?.kind === 'wiki' && draggingItem.slug !== page.slug) {
-                    onMoveWiki?.(draggingItem.slug, '', page.slug);
-                  }
-                  setDraggingItem(null);
-                }}
-                className={`${isDraggingNote ? 'opacity-45' : ''} ${
-                  isNoteDropActive ? 'border-t-2 border-t-primary pt-0.5' : ''
-                }`}
+                className={`relative ${isDraggingNote ? 'opacity-40' : ''}`}
               >
+                {(notePos === 'before' || notePos === 'after') && (
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
+                      notePos === 'before' ? 'top-0' : 'bottom-0'
+                    }`}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     setCreatedBanner(null);
                     navigateToSlug(page.slug);
                   }}
-                  className={`w-full text-left rounded-md px-2.5 py-2 border transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`w-full text-left rounded-md px-2.5 py-2 border transition-colors cursor-grab active:cursor-grabbing touch-none group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     isSelected
                       ? 'bg-surface-container-high border-primary/70 text-on-surface'
                       : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
@@ -884,7 +1071,7 @@ export function WikiView({
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="flex items-center gap-1 min-w-0">
                       <GripVertical
-                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0 cursor-grab"
+                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
                         aria-hidden="true"
                       />
                       <span className="font-title text-title-sm truncate">
@@ -909,41 +1096,45 @@ export function WikiView({
                     </p>
                   )}
                 </button>
-              </li>
+              </div>
             );
           })}
 
-          {/* Root Dropzone (appears while dragging a note or folder) */}
+          {/* Sticky Root Dropzone & Portal Floating Ghost (PostDove-style) */}
           {draggingItem && (
-            <li
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (dropTarget !== 'root') setDropTarget('root');
-              }}
-              onDragLeave={() => {
-                if (dropTarget === 'root') setDropTarget(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDropTarget(null);
-                if (draggingItem.kind === 'wiki') {
-                  onMoveWiki?.(draggingItem.slug, '');
-                } else if (draggingItem.kind === 'folder') {
-                  onMoveFolder?.(draggingItem.folder, null);
-                }
-                setDraggingItem(null);
-              }}
-              className={`mt-1 rounded-md border border-dashed px-3 py-2 text-center font-label text-[11px] transition-colors ${
-                dropTarget === 'root'
-                  ? 'border-primary bg-primary/15 text-primary'
-                  : 'border-outline-variant bg-surface-container-low/50 text-on-surface-variant'
-              }`}
-            >
-              Lepas di sini untuk memindahkan ke Root (Tanpa Folder)
-            </li>
+            <>
+              <div
+                data-wiki-root-drop="true"
+                className={`sticky bottom-0 mt-1 rounded-md border border-dashed bg-surface-container px-3 py-2 text-center font-label text-[11px] transition-colors ${
+                  dropTarget?.kind === 'root'
+                    ? 'border-primary bg-primary/15 text-primary'
+                    : 'border-outline-variant text-on-surface-variant'
+                }`}
+              >
+                Lepas di sini untuk memindahkan ke Root (Tanpa Folder)
+              </div>
+              {createPortal(
+                <div
+                  ref={previewRef}
+                  aria-hidden="true"
+                  style={{
+                    width: Math.max(150, gestureRef.current?.width ?? 220),
+                    visibility: 'hidden',
+                  }}
+                  className="pointer-events-none fixed left-0 top-0 z-[100] flex h-8 items-center gap-2 rounded-md border border-primary bg-surface-container-high px-2.5 text-[12px] font-medium text-on-surface shadow-[0_14px_32px_-6px_rgba(0,0,0,0.65)] will-change-transform"
+                >
+                  {draggingItem.kind === 'folder' ? (
+                    <Folder className="w-3.5 h-3.5 shrink-0 text-primary" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5 shrink-0 text-primary" />
+                  )}
+                  <span className="truncate">{draggingItem.label}</span>
+                </div>,
+                document.body,
+              )}
+            </>
           )}
-        </ul>
+        </div>
       </aside>
 
       {/* Main Editor & Preview */}

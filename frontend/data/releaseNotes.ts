@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.11',
+    title: 'Pointer Drag & Drop Wiki Se-Smooth PostDove (Portal Ghost & Auto-Scroll)',
+    date: '2026-12-15',
+    summary:
+      'Mengganti HTML5 draggable pada Vault Wiki dengan arsitektur Pointer Events + requestAnimationFrame + GPU translate3d Portal Ghost + Auto-Scroll seperti PostDove agar pemindahan folder dan catatan jauh lebih halus tanpa flicker di Windows WebView2.',
+    items: [
+      {
+        category: 'improved',
+        text: 'Pointer-based Drag & Drop ala PostDove: threshold 5px (klik tetap responsif), pointer capture, floating preview pill via React Portal (translate3d 60fps), auto-scroll otomatis saat mendekati tepi atas/bawah, serta tombol Esc untuk batal.',
+      },
+      {
+        category: 'improved',
+        text: 'Zona drop presisi (sebelum / di dalam / sesudah) dengan garis indikator halus untuk mengurutkan folder maupun catatan, serta memasukkan catatan/folder ke dalam folder lain atau ke Root.',
+      },
+    ],
+  },
+  {
     version: '0.1.10',
     title: 'Wiki Drag & Drop ala PostDove, Knowledge Graph Modern, Timeline Subtask & CRUD Proyek',
     date: '2026-12-15',
