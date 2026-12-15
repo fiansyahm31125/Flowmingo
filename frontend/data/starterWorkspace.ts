@@ -204,6 +204,7 @@ export const STARTER_SKILLS: SkillItem[] = [
   {
     id: 'clean-feature-delivery',
     name: 'clean-feature-delivery',
+    category: 'Develop',
     description:
       'Gunakan saat mengerjakan fitur atau sub-fitur baru agar tetap selaras dengan pohon fitur Flowmingo, Wiki arsitektur, dan verifikasi otomatis.',
     triggers: ['kerjakan fitur', 'tambah fitur', 'implementasi sub-fitur'],
@@ -221,6 +222,7 @@ export const STARTER_SKILLS: SkillItem[] = [
   {
     id: 'bug-to-regression-test',
     name: 'bug-to-regression-test',
+    category: 'Testing',
     description:
       'Gunakan setiap kali memperbaiki bug agar akar masalah ditutup permanen dengan regression test dan guardrail deterministik.',
     triggers: ['perbaiki bug', 'fix error', 'regresi'],
@@ -237,6 +239,7 @@ export const STARTER_SKILLS: SkillItem[] = [
   {
     id: 'obsidian-doc-writer',
     name: 'obsidian-doc-writer',
+    category: 'Docs',
     description:
       'Gunakan saat menulis atau memperbarui dokumentasi Wiki agar konsisten memakai [[Wikilink]], ringkas, dan mudah ditelusuri di Knowledge Graph.',
     triggers: ['tulis wiki', 'dokumentasi', 'catatan arsitektur'],
@@ -260,6 +263,7 @@ export function createStarterWorkspaceState(): FlowmingoWorkspaceState {
     features: STARTER_FEATURES,
     wikis: STARTER_WIKIS,
     skills: STARTER_SKILLS,
+    skillCategories: ['UI', 'Develop', 'Testing', 'Docs', 'DevOps'],
     mcpLogs: [
       {
         id: 'mcp-seed-1',

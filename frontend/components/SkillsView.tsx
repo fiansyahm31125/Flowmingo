@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   CopyPlus,
   Cpu,
   FileText,
+  Folder,
+  FolderOpen,
   FolderOutput,
+  FolderPlus,
   Plus,
   Search,
   Sparkles,
@@ -21,18 +26,24 @@ import {
 } from '../utils/desktop';
 import { buildAgentsMdMarkdown, formatSkillMd } from '../utils/generators';
 
+const DEFAULT_SKILL_GROUPS = ['UI', 'Develop', 'Testing', 'Docs', 'DevOps', 'Umum'];
+
 interface SkillsViewProps {
   workspaceState: FlowmingoWorkspaceState;
   skills: SkillItem[];
+  skillCategories?: string[];
   onUpsertSkill: (skill: {
     id?: string;
     name: string;
+    category?: string;
     description: string;
     triggers: string[];
     instructions: string;
     tags: string[];
     linkedModules: string[];
   }) => string;
+  onCreateCategory?: (name: string) => void;
+  onDeleteCategory?: (name: string) => void;
   onDeleteSkill: (id: string) => void;
   onAnnounce: (msg: string) => void;
 }
@@ -40,7 +51,10 @@ interface SkillsViewProps {
 export function SkillsView({
   workspaceState,
   skills,
+  skillCategories = [],
   onUpsertSkill,
+  onCreateCategory,
+  onDeleteCategory,
   onDeleteSkill,
   onAnnounce,
 }: SkillsViewProps) {
@@ -48,10 +62,24 @@ export function SkillsView({
     skills[0]?.id ?? null,
   );
   const [search, setSearch] = useState('');
+  const [activeGroupFilter, setActiveGroupFilter] = useState<string>('semua');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [newName, setNewName] = useState('');
+  const [newCategory, setNewCategory] = useState('Develop');
+  const [showNewGroup, setShowNewGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState('');
   const [showRawPreview, setShowRawPreview] = useState(false);
+
+  const allGroups = useMemo(() => {
+    const set = new Set<string>([...DEFAULT_SKILL_GROUPS, ...skillCategories]);
+    for (const s of skills) {
+      const cat = s.category?.trim();
+      if (cat) set.add(cat);
+    }
+    return [...set];
+  }, [skillCategories, skills]);
 
   const currentId =
     selectedId && skills.some((s) => s.id === selectedId)
@@ -61,15 +89,32 @@ export function SkillsView({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return skills;
-    return skills.filter(
-      (s) =>
+    return skills.filter((s) => {
+      const cat = s.category?.trim() || 'Umum';
+      if (activeGroupFilter !== 'semua' && cat !== activeGroupFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         s.name.toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q) ||
         s.description.toLowerCase().includes(q) ||
         s.triggers.some((t) => t.toLowerCase().includes(q)) ||
-        s.tags.some((t) => t.toLowerCase().includes(q)),
-    );
-  }, [skills, search]);
+        s.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [skills, search, activeGroupFilter]);
+
+  const groupedSkills = useMemo(() => {
+    const map = new Map<string, SkillItem[]>();
+    for (const sk of filtered) {
+      const cat = sk.category?.trim() || 'Umum';
+      const list = map.get(cat) ?? [];
+      list.push(sk);
+      map.set(cat, list);
+    }
+    return [...map.entries()];
+  }, [filtered]);
 
   const rawSkillMd = useMemo(
     () => (currentSkill ? formatSkillMd(currentSkill) : ''),
@@ -82,6 +127,7 @@ export function SkillsView({
     if (!clean) return;
     const id = onUpsertSkill({
       name: clean,
+      category: newCategory || 'Umum',
       description: `Panduan skill ${clean} untuk coding agent.`,
       triggers: [clean.toLowerCase()],
       instructions: `## Langkah Kerja\n1. Pahami konteks proyek lewat MCP Flowmingo.\n2. Terapkan standar ${clean}.\n3. Verifikasi hasil dengan test & build.`,
@@ -127,6 +173,7 @@ export function SkillsView({
     onUpsertSkill({
       id: currentSkill.id,
       name: patch.name ?? currentSkill.name,
+      category: patch.category ?? currentSkill.category ?? 'Umum',
       description: patch.description ?? currentSkill.description,
       triggers: patch.triggers ?? currentSkill.triggers,
       instructions: patch.instructions ?? currentSkill.instructions,
@@ -147,47 +194,149 @@ export function SkillsView({
             <Sparkles className="w-4 h-4 text-primary" aria-hidden="true" />
             <span>Skill Hub ({skills.length})</span>
           </h1>
-          <button
-            type="button"
-            onClick={() =>
-              void handleCopy(
-                'agents-md',
-                buildAgentsMdMarkdown(workspaceState),
-                'AGENTS.md proyek disalin ke clipboard',
-              )
-            }
-            title="Salin generator AGENTS.md proyek"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] font-code text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
-          >
-            {copiedKey === 'agents-md' ? (
-              <Check className="w-3 h-3 text-success" aria-hidden="true" />
-            ) : (
-              <FileText className="w-3 h-3" aria-hidden="true" />
-            )}
-            <span>AGENTS.md</span>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowNewGroup((v) => !v)}
+              title="Buat kelompok/folder skill baru (seperti bookmark browser)"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] font-label text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
+            >
+              <FolderPlus className="w-3 h-3" aria-hidden="true" />
+              <span>Grup</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void handleCopy(
+                  'agents-md',
+                  buildAgentsMdMarkdown(workspaceState),
+                  'AGENTS.md proyek disalin ke clipboard',
+                )
+              }
+              title="Salin generator AGENTS.md proyek"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] font-code text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
+            >
+              {copiedKey === 'agents-md' ? (
+                <Check className="w-3 h-3 text-success" aria-hidden="true" />
+              ) : (
+                <FileText className="w-3 h-3" aria-hidden="true" />
+              )}
+              <span>AGENTS.md</span>
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleCreateSkill} className="flex gap-1.5">
-          <label htmlFor="new-skill-name" className="sr-only-live">
-            Nama skill baru
-          </label>
-          <input
-            id="new-skill-name"
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="+ Skill baru (mis. api-review)..."
-            className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          />
-          <button
-            type="submit"
-            disabled={!newName.trim()}
-            aria-label="Buat skill baru"
-            className="px-2.5 py-1.5 rounded bg-primary text-on-primary hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-50"
+        {showNewGroup && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = newGroupName.trim();
+              if (!clean) return;
+              onCreateCategory?.(clean);
+              setNewCategory(clean);
+              setActiveGroupFilter(clean);
+              setNewGroupName('');
+              setShowNewGroup(false);
+            }}
+            className="flex gap-1.5"
           >
-            <Plus className="w-4 h-4" aria-hidden="true" />
+            <input
+              type="text"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="Nama grup (mis. UI, Backend, AI)..."
+              className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-primary/50 px-2.5 py-1 font-body text-body-sm text-on-surface"
+            />
+            <button
+              type="submit"
+              disabled={!newGroupName.trim()}
+              className="px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm cursor-pointer disabled:opacity-50"
+            >
+              Buat
+            </button>
+          </form>
+        )}
+
+        {/* Browser-bookmark-style Group Filter Bar */}
+        <div
+          role="group"
+          aria-label="Filter kelompok skill"
+          className="flex flex-wrap items-center gap-1"
+        >
+          <button
+            type="button"
+            aria-pressed={activeGroupFilter === 'semua'}
+            onClick={() => setActiveGroupFilter('semua')}
+            className={`px-2 py-0.5 rounded-full border font-label text-[11px] cursor-pointer ${
+              activeGroupFilter === 'semua'
+                ? 'bg-primary text-on-primary border-primary'
+                : 'bg-surface-container-low border-outline text-on-surface-variant hover:text-on-surface'
+            }`}
+          >
+            Semua
           </button>
+          {allGroups.map((grp) => {
+            const count = skills.filter(
+              (s) => (s.category?.trim() || 'Umum') === grp,
+            ).length;
+            if (count === 0 && !skillCategories.includes(grp) && !['UI', 'Develop'].includes(grp)) {
+              return null;
+            }
+            const active = activeGroupFilter === grp;
+            return (
+              <button
+                key={grp}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setActiveGroupFilter(grp)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-label text-[11px] cursor-pointer ${
+                  active
+                    ? 'bg-primary text-on-primary border-primary'
+                    : 'bg-surface-container-low border-outline text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Folder className="w-2.5 h-2.5" aria-hidden="true" />
+                <span>{grp}</span>
+                <span className="opacity-75">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <form onSubmit={handleCreateSkill} className="flex flex-col gap-1.5">
+          <div className="flex gap-1.5">
+            <label htmlFor="new-skill-name" className="sr-only-live">
+              Nama skill baru
+            </label>
+            <input
+              id="new-skill-name"
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="+ Skill baru (mis. ui-polish)..."
+              className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            />
+            <button
+              type="submit"
+              disabled={!newName.trim()}
+              aria-label="Buat skill baru"
+              className="px-2.5 py-1.5 rounded bg-primary text-on-primary hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+          <select
+            aria-label="Pilih kelompok untuk skill baru"
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value)}
+            className="w-full rounded-md bg-surface-container-low border border-outline px-2 py-1 font-label text-[11px] text-on-surface-variant"
+          >
+            {allGroups.map((grp) => (
+              <option key={grp} value={grp}>
+                Grup: {grp}
+              </option>
+            ))}
+          </select>
         </form>
 
         <div className="relative">
@@ -208,39 +357,92 @@ export function SkillsView({
           />
         </div>
 
-        <ul className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
-          {filtered.map((sk) => {
-            const active = sk.id === currentId;
+        <ul className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1.5 pr-1">
+          {groupedSkills.map(([groupName, groupItems]) => {
+            const isCollapsed = Boolean(collapsedGroups[groupName]);
+            const canDeleteGroup =
+              onDeleteCategory && !DEFAULT_SKILL_GROUPS.includes(groupName);
             return (
-              <li key={sk.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(sk.id);
-                    setExportNote('');
-                  }}
-                  className={`w-full text-left rounded-md px-3 py-2 border transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                      : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-code text-label-sm truncate">
-                      {sk.name}
-                    </span>
-                    {sk.source === 'mcp' ? (
-                      <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+              <li key={groupName} className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-surface-container-low">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((p) => ({
+                        ...p,
+                        [groupName]: !p[groupName],
+                      }))
+                    }
+                    className="flex flex-1 items-center gap-1.5 text-left cursor-pointer min-w-0"
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
                     ) : (
-                      <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
+                      <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
                     )}
-                  </div>
-                  {sk.linkedModules.length > 0 && (
-                    <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5">
-                      Modul: {sk.linkedModules.join(', ')}
-                    </p>
+                    {isCollapsed ? (
+                      <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
+                    ) : (
+                      <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
+                    )}
+                    <span className="font-title text-[12px] text-on-surface truncate">
+                      {groupName}
+                    </span>
+                    <span className="font-code text-[10px] text-on-surface-variant">
+                      ({groupItems.length})
+                    </span>
+                  </button>
+                  {canDeleteGroup && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCategory(groupName)}
+                      aria-label={`Hapus grup ${groupName}`}
+                      className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   )}
-                </button>
+                </div>
+
+                {!isCollapsed && (
+                  <ul className="ml-3 pl-2 border-l border-outline flex flex-col gap-0.5">
+                    {groupItems.map((sk) => {
+                      const active = sk.id === currentId;
+                      return (
+                        <li key={sk.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedId(sk.id);
+                              setExportNote('');
+                            }}
+                            className={`w-full text-left rounded-md px-2.5 py-1.5 border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-surface-container-high border-primary/70 text-on-surface'
+                                : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-code text-label-sm truncate">
+                                {sk.name}
+                              </span>
+                              {sk.source === 'mcp' ? (
+                                <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                              ) : (
+                                <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
+                              )}
+                            </div>
+                            {sk.linkedModules.length > 0 && (
+                              <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5">
+                                Modul: {sk.linkedModules.join(', ')}
+                              </p>
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </li>
             );
           })}
@@ -314,6 +516,7 @@ export function SkillsView({
                     const copyName = `${currentSkill.name}-copy`;
                     const newId = onUpsertSkill({
                       name: copyName,
+                      category: currentSkill.category ?? 'Umum',
                       description: currentSkill.description,
                       triggers: [...currentSkill.triggers],
                       instructions: currentSkill.instructions,
@@ -364,22 +567,46 @@ export function SkillsView({
               </pre>
             ) : (
               <div className="flex-1 flex flex-col gap-gutter-sm min-h-0 overflow-y-auto flow-scroll pr-1">
-                <div>
-                  <label
-                    htmlFor="skill-desc-input"
-                    className="block font-label text-label-sm text-on-surface-variant mb-1"
-                  >
-                    Deskripsi &amp; Kapan AI Harus Menggunakan Skill Ini
-                  </label>
-                  <input
-                    id="skill-desc-input"
-                    type="text"
-                    value={currentSkill.description}
-                    onChange={(e) =>
-                      updateField({ description: e.target.value })
-                    }
-                    className="w-full rounded-md bg-surface-container-low border border-outline px-3 py-1.5 font-body text-body-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-sm">
+                  <div className="sm:col-span-3">
+                    <label
+                      htmlFor="skill-desc-input"
+                      className="block font-label text-label-sm text-on-surface-variant mb-1"
+                    >
+                      Deskripsi &amp; Kapan AI Harus Menggunakan Skill Ini
+                    </label>
+                    <input
+                      id="skill-desc-input"
+                      type="text"
+                      value={currentSkill.description}
+                      onChange={(e) =>
+                        updateField({ description: e.target.value })
+                      }
+                      className="w-full rounded-md bg-surface-container-low border border-outline px-3 py-1.5 font-body text-body-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="skill-category-select"
+                      className="block font-label text-label-sm text-on-surface-variant mb-1"
+                    >
+                      Kelompok / Grup
+                    </label>
+                    <select
+                      id="skill-category-select"
+                      value={currentSkill.category || 'Umum'}
+                      onChange={(e) =>
+                        updateField({ category: e.target.value })
+                      }
+                      className="w-full rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-label text-body-sm text-on-surface"
+                    >
+                      {allGroups.map((grp) => (
+                        <option key={grp} value={grp}>
+                          {grp}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">

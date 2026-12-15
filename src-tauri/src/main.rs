@@ -603,6 +603,152 @@ fn read_project_file(root_path: String, relative_path: String) -> Result<String,
     read_project_file_impl(&root_path, &relative_path)
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachmentPreviewPayload {
+    file_name: String,
+    resolved_path: String,
+    mime_type: String,
+    kind: String,
+    size_bytes: u64,
+    data_url: Option<String>,
+    text_content: Option<String>,
+    too_large: bool,
+}
+
+fn detect_attachment_mime(path: &Path) -> (&'static str, &'static str) {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => ("image/png", "image"),
+        "jpg" | "jpeg" => ("image/jpeg", "image"),
+        "gif" => ("image/gif", "image"),
+        "webp" => ("image/webp", "image"),
+        "svg" => ("image/svg+xml", "image"),
+        "bmp" => ("image/bmp", "image"),
+        "ico" => ("image/x-icon", "image"),
+        "mp4" | "m4v" => ("video/mp4", "video"),
+        "webm" => ("video/webm", "video"),
+        "mov" => ("video/quicktime", "video"),
+        "ogv" => ("video/ogg", "video"),
+        "mp3" => ("audio/mpeg", "audio"),
+        "wav" => ("audio/wav", "audio"),
+        "ogg" => ("audio/ogg", "audio"),
+        "m4a" => ("audio/mp4", "audio"),
+        "pdf" => ("application/pdf", "pdf"),
+        _ => ("text/plain", "text"),
+    }
+}
+
+fn resolve_attachment_target(root_path: &str, file_path: &str) -> Result<PathBuf, String> {
+    let raw = file_path.trim();
+    if raw.is_empty() {
+        return Err("Path berkas tidak boleh kosong.".to_owned());
+    }
+    let candidate = Path::new(raw);
+    let target = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else if !root_path.trim().is_empty() {
+        let root = fs::canonicalize(Path::new(root_path.trim()))
+            .map_err(|_| "Folder proyek tidak valid.".to_owned())?;
+        let joined = root.join(raw);
+        let canon = fs::canonicalize(&joined)
+            .map_err(|_| format!("File tidak ditemukan: {raw}"))?;
+        if !canon.starts_with(&root) {
+            return Err("Akses ditolak: path file berada di luar folder proyek.".to_owned());
+        }
+        canon
+    } else {
+        fs::canonicalize(candidate).map_err(|_| format!("File tidak ditemukan: {raw}"))?
+    };
+
+    let canon = fs::canonicalize(&target).map_err(|_| format!("File tidak ditemukan: {raw}"))?;
+    if is_sensitive_path(&canon) {
+        return Err("File sensitif (.env / key / secrets) diblokir oleh kebijakan privasi Flowmingo.".to_owned());
+    }
+    Ok(canon)
+}
+
+#[tauri::command]
+fn read_project_attachment(root_path: String, file_path: String) -> Result<AttachmentPreviewPayload, String> {
+    use base64::Engine;
+    let canon = resolve_attachment_target(&root_path, &file_path)?;
+    let meta = fs::metadata(&canon).map_err(|e| format!("Gagal membaca metadata: {e}"))?;
+    if !meta.is_file() {
+        return Err("Target bukan file reguler.".to_owned());
+    }
+    let size_bytes = meta.len();
+    let (mime_type, kind) = detect_attachment_mime(&canon);
+    let file_name = canon
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_owned();
+    let resolved_path = canon.to_string_lossy().into_owned();
+
+    const MAX_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
+    if size_bytes > MAX_PREVIEW_BYTES {
+        return Ok(AttachmentPreviewPayload {
+            file_name,
+            resolved_path,
+            mime_type: mime_type.to_owned(),
+            kind: kind.to_owned(),
+            size_bytes,
+            data_url: None,
+            text_content: None,
+            too_large: true,
+        });
+    }
+
+    let bytes = fs::read(&canon).map_err(|e| format!("Gagal membaca isi file: {e}"))?;
+    if kind == "text" {
+        if bytes.iter().take(512).any(|&b| b == 0) {
+            return Ok(AttachmentPreviewPayload {
+                file_name,
+                resolved_path,
+                mime_type: "application/octet-stream".to_owned(),
+                kind: "binary".to_owned(),
+                size_bytes,
+                data_url: None,
+                text_content: None,
+                too_large: false,
+            });
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        return Ok(AttachmentPreviewPayload {
+            file_name,
+            resolved_path,
+            mime_type: mime_type.to_owned(),
+            kind: kind.to_owned(),
+            size_bytes,
+            data_url: None,
+            text_content: Some(text),
+            too_large: false,
+        });
+    }
+
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(AttachmentPreviewPayload {
+        file_name,
+        resolved_path,
+        mime_type: mime_type.to_owned(),
+        kind: kind.to_owned(),
+        size_bytes,
+        data_url: Some(format!("data:{mime_type};base64,{b64}")),
+        text_content: None,
+        too_large: false,
+    })
+}
+
+#[tauri::command]
+fn open_attachment_externally(root_path: String, file_path: String) -> Result<(), String> {
+    let canon = resolve_attachment_target(&root_path, &file_path)?;
+    open::that(&canon).map_err(|e| format!("Gagal membuka file di aplikasi default: {e}"))
+}
+
 fn sanitize_filename(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
@@ -826,6 +972,8 @@ fn main() {
             reset_window_size,
             scan_project_directory,
             read_project_file,
+            read_project_attachment,
+            open_attachment_externally,
             import_obsidian_vault,
             export_obsidian_vault,
             export_skill_to_dir,
@@ -928,6 +1076,23 @@ mod tests {
         let ok = read_project_file_impl(root.to_str().unwrap(), "notes.txt")
             .expect("safe file readable");
         assert_eq!(ok, "hello flowmingo");
+
+        fs::write(root.join("preview.png"), [0x89, 0x50, 0x4E, 0x47]).unwrap();
+        let img = read_project_attachment(
+            root.to_str().unwrap().to_owned(),
+            "preview.png".to_owned(),
+        )
+        .expect("image attachment readable");
+        assert_eq!(img.kind, "image");
+        assert_eq!(img.mime_type, "image/png");
+        assert!(img.data_url.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+
+        let env_att = read_project_attachment(
+            root.to_str().unwrap().to_owned(),
+            ".env".to_owned(),
+        )
+        .expect_err("must reject .env attachment");
+        assert!(env_att.contains("sensitif"));
     }
 
     #[test]

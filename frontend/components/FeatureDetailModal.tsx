@@ -1,11 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Calendar,
   CalendarRange,
   CheckSquare,
   FileCode2,
+  FileText,
+  Film,
   Flag,
   FolderKanban,
+  FolderOpen,
+  Image as ImageIcon,
+  Music,
   Plus,
   Square,
   Trash2,
@@ -18,16 +23,19 @@ import type {
   FeatureStatus,
   ProjectItem,
 } from '../types/flowmingo';
+import { isDesktopRuntime, pickProjectFiles } from '../utils/desktop';
 import {
   computeFeatureTimeline,
   flattenFeatureOptions,
   formatShortDateId,
 } from '../utils/flowmingo';
+import { detectFileKind, FilePreviewModal } from './FilePreviewModal';
 
 interface FeatureDetailModalProps {
   feature: FeatureItem;
   allFeatures: FeatureItem[];
   projects?: ProjectItem[];
+  rootPath?: string;
   onSave: (updated: FeatureItem) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
@@ -37,6 +45,7 @@ export function FeatureDetailModal({
   feature,
   allFeatures,
   projects = [],
+  rootPath = '',
   onSave,
   onDelete,
   onClose,
@@ -62,6 +71,8 @@ export function FeatureDetailModal({
   const [newTaskDate, setNewTaskDate] = useState('');
   const [files, setFiles] = useState<string[]>(() => feature.files ?? []);
   const [newFile, setNewFile] = useState('');
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const parentOptions = flattenFeatureOptions(allFeatures, feature.id);
   const doneTasks = checklist.filter((c) => c.done).length;
@@ -100,6 +111,17 @@ export function FeatureDetailModal({
     if (!clean || files.includes(clean)) return;
     setFiles((prev) => [...prev, clean]);
     setNewFile('');
+  }
+
+  async function handlePickFiles() {
+    if (isDesktopRuntime()) {
+      const picked = await pickProjectFiles();
+      if (picked.length > 0) {
+        setFiles((prev) => Array.from(new Set([...prev, ...picked])));
+      }
+      return;
+    }
+    fileInputRef.current?.click();
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -505,35 +527,90 @@ export function FeatureDetailModal({
             </div>
           </div>
 
-          {/* Related Files */}
+          {/* Related Files / Attachments */}
           <div className="flex flex-col gap-1.5">
             <span className="font-label text-label-sm text-on-surface-variant flex items-center gap-1">
               <FileCode2 className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-              <span>Berkas Kode Terkait ({files.length})</span>
+              <span>Berkas &amp; Lampiran Terkait ({files.length}) — klik berkas untuk pratinjau</span>
             </span>
             {files.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                {files.map((f) => (
-                  <span
-                    key={f}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface"
-                  >
-                    <span>{f}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFiles((prev) => prev.filter((item) => item !== f))
-                      }
-                      className="text-on-surface-variant hover:text-error cursor-pointer"
-                      aria-label={`Hapus file ${f}`}
+                {files.map((f) => {
+                  const kind = detectFileKind(f);
+                  const FIcon =
+                    kind === 'image'
+                      ? ImageIcon
+                      : kind === 'video'
+                        ? Film
+                        : kind === 'audio'
+                          ? Music
+                          : kind === 'pdf'
+                            ? FileText
+                            : FileCode2;
+                  const shortLabel = f.startsWith('data:')
+                    ? `Lampiran (${kind})`
+                    : f.split(/[/\\]/).pop() || f;
+                  return (
+                    <span
+                      key={f}
+                      className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded bg-surface-container-low border border-outline hover:border-primary/60 font-code text-[11px] text-on-surface"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => setPreviewFile(f)}
+                        title={`Klik untuk membuka pratinjau ${f}`}
+                        className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
+                      >
+                        <FIcon className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                        <span className="max-w-[200px] truncate">{shortLabel}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFiles((prev) => prev.filter((item) => item !== f))
+                        }
+                        className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                        aria-label={`Hapus file ${shortLabel}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             )}
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const list = Array.from(e.target.files ?? []);
+                  for (const file of list) {
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        const resultUrl = reader.result;
+                        setFiles((prev) =>
+                          prev.includes(resultUrl) ? prev : [...prev, resultUrl],
+                        );
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handlePickFiles()}
+                title="Pilih gambar, video, PDF, atau file kode dari komputer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-primary/45 text-primary font-label text-label-sm hover:bg-burnt-orange-tint/40 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Pilih File…</span>
+              </button>
               <input
                 type="text"
                 value={newFile}
@@ -544,8 +621,8 @@ export function FeatureDetailModal({
                     handleAddFile();
                   }
                 }}
-                placeholder="Tambah path file (mis. src/auth.ts)..."
-                className="flex-1 rounded bg-surface-container-low border border-outline px-2.5 py-1.5 font-code text-body-sm text-on-surface"
+                placeholder="Atau ketik path / URL (mis. src/auth.ts)..."
+                className="flex-1 min-w-[180px] rounded bg-surface-container-low border border-outline px-2.5 py-1.5 font-code text-body-sm text-on-surface"
               />
               <button
                 type="button"
@@ -553,7 +630,7 @@ export function FeatureDetailModal({
                 disabled={!newFile.trim()}
                 className="px-3 py-1.5 rounded bg-surface-container-high border border-outline text-label-sm text-on-surface cursor-pointer disabled:opacity-50"
               >
-                + File
+                + Tambah
               </button>
             </div>
           </div>
@@ -590,6 +667,12 @@ export function FeatureDetailModal({
           </div>
         </div>
       </form>
+
+      <FilePreviewModal
+        filePath={previewFile}
+        rootPath={rootPath}
+        onClose={() => setPreviewFile(null)}
+      />
     </div>
   );
 }

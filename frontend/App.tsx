@@ -792,6 +792,7 @@ export default function App({
   const handleUpsertSkill = (input: {
     id?: string;
     name: string;
+    category?: string;
     description: string;
     triggers: string[];
     instructions: string;
@@ -800,11 +801,13 @@ export default function App({
   }): string => {
     const id = input.id ? slugify(input.id) : slugify(input.name);
     const now = new Date().toISOString();
+    const cleanCat = input.category?.trim() || undefined;
     setState((prev) => {
       const exists = prev.skills.some((s) => s.id === id);
       const nextSkill = {
         id,
         name: input.name.trim() || id,
+        category: cleanCat,
         description: input.description,
         triggers: input.triggers,
         instructions: input.instructions,
@@ -813,14 +816,42 @@ export default function App({
         source: 'user' as const,
         updatedAt: now,
       };
+      const existingCats = prev.skillCategories ?? [];
+      const nextCats =
+        cleanCat && !existingCats.includes(cleanCat)
+          ? [...existingCats, cleanCat]
+          : existingCats;
       return {
         ...prev,
+        skillCategories: nextCats,
         skills: exists
           ? prev.skills.map((s) => (s.id === id ? { ...s, ...nextSkill } : s))
           : [nextSkill, ...prev.skills],
       };
     });
     return id;
+  };
+
+  const handleCreateSkillCategory = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setState((prev) => {
+      const cur = prev.skillCategories ?? [];
+      if (cur.includes(clean)) return prev;
+      return { ...prev, skillCategories: [...cur, clean] };
+    });
+    announce(`Kelompok skill "${clean}" dibuat`);
+  };
+
+  const handleDeleteSkillCategory = (name: string) => {
+    setState((prev) => ({
+      ...prev,
+      skillCategories: (prev.skillCategories ?? []).filter((c) => c !== name),
+      skills: prev.skills.map((s) =>
+        s.category === name ? { ...s, category: 'Umum' } : s,
+      ),
+    }));
+    announce(`Kelompok skill "${name}" dihapus`);
   };
 
   const handleDeleteSkill = (id: string) => {
@@ -1214,6 +1245,7 @@ export default function App({
         {activeTab === 'features' && (
           <FeaturesView
             projectName={state.projectName}
+            rootPath={state.rootPath}
             projects={managedProjects}
             features={state.features}
             wikis={state.wikis}
@@ -1287,7 +1319,10 @@ export default function App({
           <SkillsView
             workspaceState={state}
             skills={state.skills}
+            skillCategories={state.skillCategories ?? []}
             onUpsertSkill={handleUpsertSkill}
+            onCreateCategory={handleCreateSkillCategory}
+            onDeleteCategory={handleDeleteSkillCategory}
             onDeleteSkill={handleDeleteSkill}
             onAnnounce={announce}
           />

@@ -81,6 +81,7 @@ export interface WikiPage {
 export interface SkillItem {
   id: string;
   name: string;
+  category?: string;
   description: string;
   triggers: string[];
   instructions: string;
@@ -88,6 +89,17 @@ export interface SkillItem {
   linkedModules: string[];
   source: 'user' | 'mcp';
   updatedAt: string;
+}
+
+export interface AttachmentPreviewPayload {
+  fileName: string;
+  resolvedPath: string;
+  mimeType: string;
+  kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'binary';
+  sizeBytes: number;
+  dataUrl?: string | null;
+  textContent?: string | null;
+  tooLarge: boolean;
 }
 
 export interface SavedProjectSnapshot {
@@ -142,6 +154,7 @@ export interface FlowmingoWorkspaceState {
   wikis: WikiPage[];
   wikiFolders?: string[];
   skills: SkillItem[];
+  skillCategories?: string[];
   mcpLogs: McpActivityEntry[];
   savedProjects?: SavedProjectSnapshot[];
   appearance?: { mode: 'dark' | 'light'; style: string };

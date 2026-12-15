@@ -639,6 +639,11 @@ fn upsert_skill_in_state(state: &mut Value, args: &Value) -> Value {
         .filter(|s| !s.is_empty())
         .map(slugify)
         .unwrap_or_else(|| slugify(name));
+    let category = args["category"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let description = args["description"].as_str().unwrap_or("").trim().to_owned();
     let instructions = args["instructions"].as_str().unwrap_or("").to_owned();
     let str_vec = |key: &str| {
@@ -652,17 +657,20 @@ fn upsert_skill_in_state(state: &mut Value, args: &Value) -> Value {
             })
             .unwrap_or_default()
     };
-    let skill = json!({
-        "id": id,
-        "name": name,
-        "description": description,
-        "triggers": str_vec("triggers"),
-        "instructions": instructions,
-        "tags": str_vec("tags"),
-        "linkedModules": str_vec("linkedModules"),
-        "source": "mcp",
-        "updatedAt": now_iso_stamp(),
-    });
+    let mut skill_obj = serde_json::Map::new();
+    skill_obj.insert("id".to_owned(), json!(id));
+    skill_obj.insert("name".to_owned(), json!(name));
+    if let Some(cat) = category {
+        skill_obj.insert("category".to_owned(), json!(cat));
+    }
+    skill_obj.insert("description".to_owned(), json!(description));
+    skill_obj.insert("triggers".to_owned(), json!(str_vec("triggers")));
+    skill_obj.insert("instructions".to_owned(), json!(instructions));
+    skill_obj.insert("tags".to_owned(), json!(str_vec("tags")));
+    skill_obj.insert("linkedModules".to_owned(), json!(str_vec("linkedModules")));
+    skill_obj.insert("source".to_owned(), json!("mcp"));
+    skill_obj.insert("updatedAt".to_owned(), json!(now_iso_stamp()));
+    let skill = Value::Object(skill_obj);
     let skills = state["skills"].as_array_mut().expect("skills array");
     if let Some(existing) = skills.iter_mut().find(|s| s["id"].as_str() == Some(id.as_str())) {
         *existing = skill.clone();

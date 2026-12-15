@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { createStarterWorkspaceState } from '../data/starterWorkspace';
 import type {
+  AttachmentPreviewPayload,
   FlowmingoWorkspaceState,
   McpServerStatus,
   PrivacyMode,
@@ -93,6 +94,9 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
       ? obj.wikiFolders.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
       : [],
     skills: hasSkills ? obj.skills! : starter.skills,
+    skillCategories: Array.isArray(obj.skillCategories)
+      ? obj.skillCategories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : [],
     mcpLogs: Array.isArray(obj.mcpLogs) ? obj.mcpLogs : starter.mcpLogs,
     savedProjects: Array.isArray(obj.savedProjects) ? obj.savedProjects : [],
     appearance:
@@ -205,6 +209,40 @@ export async function pickProjectFolder(): Promise<string | null> {
     return picked;
   }
   return null;
+}
+
+export async function pickProjectFiles(): Promise<string[]> {
+  if (!isDesktopRuntime()) {
+    return [];
+  }
+  const picked = await open({
+    directory: false,
+    multiple: true,
+    title: 'Pilih Berkas (Gambar, Video, PDF, atau Kode)',
+  });
+  if (!picked) return [];
+  const list: unknown[] = Array.isArray(picked) ? picked : [picked];
+  return list.filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
+}
+
+export async function readAttachmentPreview(
+  rootPath: string,
+  filePath: string,
+): Promise<AttachmentPreviewPayload> {
+  return invoke<AttachmentPreviewPayload>('read_project_attachment', {
+    rootPath,
+    filePath,
+  });
+}
+
+export async function openAttachmentExternally(
+  rootPath: string,
+  filePath: string,
+): Promise<void> {
+  return invoke<void>('open_attachment_externally', {
+    rootPath,
+    filePath,
+  });
 }
 
 export async function scanProjectFolder(

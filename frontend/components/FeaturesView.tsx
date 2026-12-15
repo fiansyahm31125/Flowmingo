@@ -16,8 +16,12 @@ import {
   CornerDownRight,
   Cpu,
   FileCode2,
+  FileText,
+  Film,
   FolderKanban,
   FolderTree,
+  Image as ImageIcon,
+  Music,
   Network,
   Pencil,
   Plus,
@@ -46,9 +50,11 @@ import {
 } from '../utils/flowmingo';
 import { buildFeatureWorkPrompt } from '../utils/generators';
 import { FeatureDetailModal } from './FeatureDetailModal';
+import { detectFileKind, FilePreviewModal } from './FilePreviewModal';
 
 interface FeaturesViewProps {
   projectName: string;
+  rootPath?: string;
   projects?: ProjectItem[];
   features: FeatureItem[];
   wikis?: WikiPage[];
@@ -96,6 +102,7 @@ const STATUS_META: Record<
 
 export function FeaturesView({
   projectName,
+  rootPath = '',
   projects = [],
   features,
   wikis = [],
@@ -117,6 +124,7 @@ export function FeaturesView({
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [copiedFeatureId, setCopiedFeatureId] = useState<string | null>(null);
   const [editingFeatureId, setEditingFeatureId] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState('');
   const [newModule, setNewModule] = useState('Umum');
@@ -478,15 +486,43 @@ export function FeaturesView({
 
             {feat.files.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                {feat.files.slice(0, 4).map((file) => (
-                  <span
-                    key={file}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline font-code text-[11px] text-on-surface-variant"
+                {feat.files.slice(0, 6).map((file) => {
+                  const kind = detectFileKind(file);
+                  const FIcon =
+                    kind === 'image'
+                      ? ImageIcon
+                      : kind === 'video'
+                        ? Film
+                        : kind === 'audio'
+                          ? Music
+                          : kind === 'pdf'
+                            ? FileText
+                            : FileCode2;
+                  const shortName = file.startsWith('data:')
+                    ? `Lampiran (${kind})`
+                    : file.split(/[/\\]/).pop() || file;
+                  return (
+                    <button
+                      key={file}
+                      type="button"
+                      onClick={() => setPreviewFile(file)}
+                      title={`Klik untuk pratinjau ${file}`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline hover:border-primary hover:text-primary font-code text-[11px] text-on-surface-variant transition-colors cursor-pointer"
+                    >
+                      <FIcon className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                      <span className="max-w-[200px] truncate">{shortName}</span>
+                    </button>
+                  );
+                })}
+                {feat.files.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingFeatureId(feat.id)}
+                    className="px-2 py-0.5 rounded bg-surface-container-high border border-outline font-code text-[11px] text-primary hover:border-primary cursor-pointer"
                   >
-                    <FileCode2 className="w-3 h-3 text-primary" aria-hidden="true" />
-                    <span>{file}</span>
-                  </span>
-                ))}
+                    +{feat.files.length - 6} berkas
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -968,11 +1004,18 @@ export function FeaturesView({
           feature={editingFeature}
           allFeatures={features}
           projects={projects}
+          rootPath={rootPath}
           onSave={onUpdateFeature}
           onDelete={onDeleteFeature}
           onClose={() => setEditingFeatureId(null)}
         />
       )}
+
+      <FilePreviewModal
+        filePath={previewFile}
+        rootPath={rootPath}
+        onClose={() => setPreviewFile(null)}
+      />
     </div>
   );
 }

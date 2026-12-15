@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.13',
+    title: 'Pengelompokan Skill ala Bookmark Browser & Pratinjau Berkas Task (Gambar, Video, PDF, Kode)',
+    date: '2026-12-15',
+    summary:
+      'Skill Hub kini dapat dikelompokkan dalam folder/grup seperti bookmark browser (UI, Develop, Testing, Docs, DevOps, atau grup kustom), dan tombol berkas pada kartu Fitur/Task kini dapat diklik untuk membuka popup pratinjau Gambar, Video, Audio, PDF, dan Kode.',
+    items: [
+      {
+        category: 'new',
+        text: 'Pengelompokan Skill ala Browser: filter cepat grup di bagian atas, folder yang bisa dibuka/tutup di sidebar Skill Hub, pembuatan grup kustom (+ Grup), dan pemilih kelompok di editor Skill.',
+      },
+      {
+        category: 'new',
+        text: 'Berkas & Lampiran Task Klik-Buka + Popup Pratinjau: klik file di kartu Fitur atau modal Edit untuk melihat popup pratinjau Gambar, Video, Audio, PDF, dan file Kode/Teks, lengkap dengan tombol Pilih File… dan Buka Eksternal.',
+      },
+    ],
+  },
+  {
     version: '0.1.12',
     title: 'Perbaikan Overflow Split Wiki & Obsidian Visual Map Graph (Groups, Forces, Animate, Local)',
     date: '2026-12-15',

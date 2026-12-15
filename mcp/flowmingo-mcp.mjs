@@ -207,6 +207,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         id: { type: 'string' },
         name: { type: 'string' },
+        category: { type: 'string', description: 'Kelompok/grup skill (mis. UI, Develop, Testing, Docs).' },
         description: { type: 'string' },
         triggers: { type: 'array', items: { type: 'string' } },
         instructions: { type: 'string' },
@@ -326,6 +327,7 @@ function upsertSkill(state, args) {
   const skill = {
     id,
     name,
+    category: typeof args?.category === 'string' && args.category.trim() ? args.category.trim() : undefined,
     description: String(args?.description || '').trim(),
     triggers: strArr(args?.triggers),
     instructions: String(args?.instructions || ''),
@@ -386,7 +388,7 @@ function handleLocalJsonRpc(req) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } },
-        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.12' },
+        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.13' },
       },
     };
   }
