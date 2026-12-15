@@ -22,6 +22,19 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.18',
+    title: 'Rilis Ulang MCP Akses Penuh',
+    date: '2026-12-16',
+    summary:
+      'Merilis fitur MCP akses penuh dan panel Akses Fitur MCP dari v0.1.17, yang installer-nya batal terbit karena tes build Windows gagal.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Logika jembatan MCP stdio dipisah ke mcp/flowmingo-core.mjs sehingga tes tidak lagi gagal di Windows akibat baris shebang pada file ber-CRLF.',
+      },
+    ],
+  },
+  {
     version: '0.1.17',
     title: 'MCP Akses Penuh & Panel Izin Fitur',
     date: '2026-12-16',

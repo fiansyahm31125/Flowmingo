@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain ESM script without type declarations
-import { handleLocalJsonRpc } from '../../mcp/flowmingo-mcp.mjs';
+import { handleLocalJsonRpc } from '../../mcp/flowmingo-core.mjs';
 import catalog from '../../mcp/tools.json';
 
 type Json = Record<string, any>;
