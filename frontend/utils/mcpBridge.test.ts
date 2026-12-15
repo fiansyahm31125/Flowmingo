@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error -- plain ESM script without type declarations
+import { handleLocalJsonRpc } from '../../mcp/flowmingo-mcp.mjs';
+import catalog from '../../mcp/tools.json';
+
+type Json = Record<string, any>;
+
+function call(state: Json, name: string, args: Json = {}) {
+  return handleLocalJsonRpc(
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    state,
+  ).result;
+}
+
+function listed(state: Json): string[] {
+  return handleLocalJsonRpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, state).result.tools.map(
+    (t: Json) => t.name,
+  );
+}
+
+describe('flowmingo-mcp stdio bridge', () => {
+  it('has a handler for every tool in tools.json', () => {
+    for (const tool of catalog.tools) {
+      const state: Json = {};
+      const res = call(state, tool.name);
+      const text = res.content?.[0]?.text ?? '';
+      expect(text, tool.name).not.toContain('Tool MCP tidak dikenal');
+    }
+  });
+
+  it('filters tools/list and denies disabled scopes', () => {
+    const state: Json = {};
+    const tools = listed(state);
+    expect(tools).toContain('list_projects');
+    expect(tools).not.toContain('switch_project');
+    expect(tools).not.toContain('read_project_file');
+
+    state.mcpSettings.permissions.wiki = { read: true, write: false };
+    expect(listed(state)).not.toContain('upsert_wiki');
+    const res = call(state, 'upsert_wiki', { title: 'X', content: 'y' });
+    expect(res.isError).toBe(true);
+    expect(state.mcpLogs[0].status).toBe('denied');
+
+    state.mcpSettings.enabled = false;
+    expect(listed(state)).toEqual([]);
+  });
+
+  it('merges feature updates instead of overwriting', () => {
+    const state: Json = {
+      features: [
+        {
+          id: 'login', title: 'Login', description: 'lama', module: 'Auth', status: 'proses',
+          projectId: 'web', priority: 'tinggi', checklist: [{ id: 'c1', text: 'form', done: true }],
+          files: [], relatedFeatureIds: [], source: 'user', updatedAt: 'x',
+        },
+      ],
+    };
+    call(state, 'upsert_feature', { title: 'Login', status: 'selesai' });
+    expect(state.features).toHaveLength(1);
+    expect(state.features[0]).toMatchObject({
+      status: 'selesai', projectId: 'web', priority: 'tinggi', description: 'lama', source: 'user',
+    });
+    expect(state.features[0].checklist[0].id).toBe('c1');
+  });
+
+  it('manages projects and keeps mcpSettings across project switches', () => {
+    const state: Json = { projectName: 'A' };
+    call(state, 'upsert_project', { name: 'Mobile' });
+    call(state, 'upsert_feature', { title: 'Checkout', children: [{ title: 'Bayar' }] });
+    call(state, 'assign_feature_project', { featureId: 'checkout', projectId: 'mobile' });
+    expect(call(state, 'list_features', { projectId: 'mobile' }).structuredContent.total).toBe(2);
+
+    state.mcpSettings.permissions.savedProjects = { read: true, write: true };
+    call(state, 'create_project', { name: 'B' });
+    expect(state.projectName).toBe('B');
+    expect(state.mcpSettings.permissions.savedProjects.write).toBe(true);
+    call(state, 'switch_project', { id: 'a' });
+    expect(state.projectName).toBe('A');
+    expect(state.features.map((f: Json) => f.title)).toContain('Checkout');
+  });
+
+  it('handles checklist items and cascade delete', () => {
+    const state: Json = {};
+    call(state, 'upsert_feature', { title: 'Root', children: [{ title: 'Mid', children: [{ title: 'Leaf' }] }] });
+    const item = call(state, 'upsert_checklist_item', { featureId: 'mid', text: 'tes' }).structuredContent;
+    expect(call(state, 'toggle_checklist_item', { featureId: 'mid', itemId: item.id }).structuredContent.done).toBe(true);
+    call(state, 'delete_feature', { id: 'mid' });
+    expect(state.features.find((f: Json) => f.id === 'leaf').parentId).toBe('root');
+    call(state, 'delete_feature', { id: 'root', cascade: true });
+    expect(state.features).toHaveLength(0);
+  });
+});

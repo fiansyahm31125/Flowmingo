@@ -22,6 +22,35 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.17',
+    title: 'MCP Akses Penuh & Panel Izin Fitur',
+    date: '2026-12-16',
+    summary:
+      'AI kini dapat mengakses seluruh data workspace lewat MCP (proyek, proyek tersimpan, ringkasan progres, checklist, wiki, skill, log, dan file proyek), dengan panel Akses Fitur MCP untuk mengatur izin baca/tulis per kelompok fitur serta tombol Aktifkan Semua.',
+    items: [
+      {
+        category: 'new',
+        text: 'Panel Akses Fitur MCP di tab MCP: saklar Baca/Tulis per kelompok fitur, saklar utama MCP, serta tombol Aktifkan Semua, Hanya Baca, dan Reset Default.',
+      },
+      {
+        category: 'new',
+        text: '25 tool MCP baru, antara lain get_workspace, get_summary, list_projects, upsert_project, assign_feature_project, list_saved_projects, switch_project, checklist, search_wiki, delete_*, scan_project, read_project_file, dan list_mcp_logs.',
+      },
+      {
+        category: 'improved',
+        text: 'Tool yang dimatikan tidak tampil ke AI dan setiap percobaan aksesnya ditolak serta dicatat merah di log aktivitas MCP.',
+      },
+      {
+        category: 'fixed',
+        text: 'upsert_feature, upsert_wiki, dan upsert_skill kini menggabungkan perubahan sehingga proyek, checklist, prioritas, dan tenggat yang tidak dikirim AI tidak lagi terhapus.',
+      },
+      {
+        category: 'fixed',
+        text: 'Waktu updatedAt dan log dari MCP kini memakai format ISO yang benar, dan pengaturan MCP tetap tersimpan saat berpindah atau membuat proyek.',
+      },
+    ],
+  },
+  {
     version: '0.1.16',
     title: 'Google OAuth Tertanam Otomatis di Installer Rilis',
     date: '2026-12-16',

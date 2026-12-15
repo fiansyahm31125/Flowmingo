@@ -12,6 +12,7 @@ import type {
   WikiPage,
 } from '../types/flowmingo';
 import { slugify } from './graph';
+import { normalizeMcpSettings } from './mcpPermissions';
 
 const LOCAL_STORAGE_KEY = 'flowmingo.workspace.state.v2';
 
@@ -98,6 +99,7 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
       ? obj.skillCategories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       : [],
     mcpLogs: Array.isArray(obj.mcpLogs) ? obj.mcpLogs : starter.mcpLogs,
+    mcpSettings: normalizeMcpSettings(obj.mcpSettings),
     savedProjects: Array.isArray(obj.savedProjects) ? obj.savedProjects : [],
     appearance:
       obj.appearance && typeof obj.appearance === 'object'

@@ -6,7 +6,8 @@ Aplikasi desktop **Tauri v2 + React 19 + TypeScript + Vite + Tailwind CSS v4** s
 
 - **HTTP MCP (otomatis aktif saat aplikasi berjalan):** `http://127.0.0.1:4319/mcp`
 - **Stdio MCP Bridge (Node.js):** `node mcp/flowmingo-mcp.mjs`
-- **Tool MCP tersedia:** `sync_project_structure`, `upsert_feature`, `set_feature_status`, `list_features`, `upsert_wiki`, `get_wiki`, `list_wiki`, `get_graph`.
+- **36 tool MCP** untuk workspace & ringkasan progres, proyek terkelola, proyek tersimpan, fitur & checklist, wiki, skill, graf, file proyek, dan log. Daftar lengkap ada di [`mcp/tools.json`](mcp/tools.json) (sumber tunggal untuk server Rust, jembatan stdio, dan UI).
+- **Akses Fitur MCP:** di tab MCP setiap kelompok fitur punya saklar Baca/Tulis, plus tombol **Aktifkan Semua**, **Hanya Baca**, dan **Reset Default**. Tool yang dimatikan tidak tampil ke AI dan panggilannya ditolak serta dicatat di log. Default: semua aktif kecuali tulis Proyek Tersimpan dan akses File Proyek.
 
 ## Pengembangan Lokal
 

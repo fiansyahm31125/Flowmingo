@@ -8,7 +8,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { CODING_AGENTS } from '../data/agents';
-import type { AgentId, McpActivityEntry, McpServerStatus } from '../types/flowmingo';
+import type { AgentId, McpActivityEntry, McpServerStatus, McpSettings } from '../types/flowmingo';
 import { pickProjectFolder, scanProjectFolder } from '../utils/desktop';
 import { copyToClipboard } from '../utils/desktop';
 import {
@@ -18,6 +18,8 @@ import {
   type McpTransport,
 } from '../utils/mcpConfig';
 import { AgentIcon } from './AgentIcon';
+import { McpAccessPanel } from './McpAccessPanel';
+import { countEnabledTools } from '../utils/mcpPermissions';
 
 interface McpConnectViewProps {
   selectedAgent: AgentId;
@@ -25,6 +27,8 @@ interface McpConnectViewProps {
   rootPath: string;
   mcpStatus: McpServerStatus;
   mcpLogs: McpActivityEntry[];
+  mcpSettings: McpSettings;
+  onChangeMcpSettings: (next: McpSettings) => void;
   onSelectAgent: (agent: AgentId) => void;
   onAttachExistingProject: (projectName: string, rootPath: string) => void;
   onSimulateMcpSync: () => void;
@@ -37,6 +41,8 @@ export function McpConnectView({
   rootPath,
   mcpStatus,
   mcpLogs,
+  mcpSettings,
+  onChangeMcpSettings,
   onSelectAgent,
   onAttachExistingProject,
   onSimulateMcpSync,
@@ -207,13 +213,9 @@ export function McpConnectView({
           </pre>
 
           <p className="font-body text-body-sm text-on-surface-variant">
-            Tool MCP tersedia: <code className="text-on-surface">sync_project_structure</code>,{' '}
-            <code className="text-on-surface">upsert_feature</code>,{' '}
-            <code className="text-on-surface">set_feature_status</code>,{' '}
-            <code className="text-on-surface">list_features</code>,{' '}
-            <code className="text-on-surface">upsert_wiki</code>,{' '}
-            <code className="text-on-surface">get_wiki</code>,{' '}
-            <code className="text-on-surface">get_graph</code>.
+            {countEnabledTools(mcpSettings)} tool MCP aktif (proyek, fitur &amp; checklist, wiki, skill, graf,
+            ringkasan, dan lainnya). Atur mana yang boleh diakses AI di panel{' '}
+            <span className="text-on-surface">Akses Fitur MCP</span> di bawah.
           </p>
         </div>
 
@@ -247,6 +249,8 @@ export function McpConnectView({
         </div>
       </section>
 
+      <McpAccessPanel settings={mcpSettings} onChange={onChangeMcpSettings} onAnnounce={onAnnounce} />
+
       {/* MCP Activity Log & Quick Simulation */}
       <section className="rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-sm">
         <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
@@ -272,10 +276,16 @@ export function McpConnectView({
             {mcpLogs.map((log) => (
               <li
                 key={log.id}
-                className="rounded-md bg-surface-container-low border border-outline px-3 py-2 flex items-center justify-between gap-3"
+                className={`rounded-md bg-surface-container-low border px-3 py-2 flex items-center justify-between gap-3 ${
+                  log.status === 'denied' ? 'border-error/60' : 'border-outline'
+                }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="px-2 py-0.5 rounded bg-surface-container-high border border-outline font-code text-[11px] text-primary shrink-0">
+                  <span
+                    className={`px-2 py-0.5 rounded bg-surface-container-high border border-outline font-code text-[11px] shrink-0 ${
+                      log.status === 'denied' ? 'text-error' : 'text-primary'
+                    }`}
+                  >
                     {log.tool}
                   </span>
                   <span className="font-body text-body-sm text-on-surface truncate">

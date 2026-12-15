@@ -58,6 +58,7 @@ import {
   buildSprintSummaryMarkdown,
 } from './utils/generators';
 import { slugify } from './utils/graph';
+import { normalizeMcpSettings } from './utils/mcpPermissions';
 import {
   type AppearanceSettings,
   applyAppearanceToDocument,
@@ -961,6 +962,8 @@ export default function App({
         mcpLogs: target.mcpLogs,
         savedProjects: [currentSnapshot, ...others],
         appearance: prev.appearance,
+        mcpSettings: prev.mcpSettings,
+        skillCategories: prev.skillCategories,
       };
     });
     setSelectedWikiSlug(null);
@@ -1020,6 +1023,8 @@ export default function App({
         wikiFolders: [],
         savedProjects: [currentSnapshot, ...others],
         appearance: prev.appearance,
+        mcpSettings: prev.mcpSettings,
+        skillCategories: prev.skillCategories,
       };
     });
     setSelectedWikiSlug('welcome');
@@ -1341,6 +1346,10 @@ export default function App({
             rootPath={state.rootPath}
             mcpStatus={mcpStatus}
             mcpLogs={state.mcpLogs}
+            mcpSettings={normalizeMcpSettings(state.mcpSettings)}
+            onChangeMcpSettings={(next) =>
+              setState((prev) => ({ ...prev, mcpSettings: next }))
+            }
             onSelectAgent={(agent: AgentId) =>
               setState((prev) => ({ ...prev, selectedAgent: agent }))
             }

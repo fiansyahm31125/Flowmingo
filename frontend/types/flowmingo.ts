@@ -135,7 +135,29 @@ export interface McpActivityEntry {
   id: string;
   tool: string;
   summary: string;
+  status?: 'ok' | 'denied';
   timestamp: string;
+}
+
+export type McpScope =
+  | 'workspace'
+  | 'projects'
+  | 'savedProjects'
+  | 'features'
+  | 'wiki'
+  | 'skills'
+  | 'graph'
+  | 'files'
+  | 'logs';
+
+export interface McpScopePermission {
+  read: boolean;
+  write: boolean;
+}
+
+export interface McpSettings {
+  enabled: boolean;
+  permissions: Record<McpScope, McpScopePermission>;
 }
 
 export interface McpServerStatus {
@@ -156,6 +178,7 @@ export interface FlowmingoWorkspaceState {
   skills: SkillItem[];
   skillCategories?: string[];
   mcpLogs: McpActivityEntry[];
+  mcpSettings?: McpSettings;
   savedProjects?: SavedProjectSnapshot[];
   appearance?: { mode: 'dark' | 'light'; style: string };
 }

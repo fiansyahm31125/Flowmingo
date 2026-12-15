@@ -1,11 +1,23 @@
 #!/usr/bin/env node
+// Flowmingo MCP stdio bridge.
+// - When the desktop app is running, every JSON-RPC line is forwarded to its HTTP server.
+// - Otherwise the same tools run directly against flowmingo_state.json, mirroring src-tauri/src/mcp.rs.
+// Tool definitions, scopes and default permissions come from ./tools.json (shared with Rust and the UI).
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
 const DEFAULT_PORT = Number(process.env.FLOWMINGO_MCP_PORT || 4319);
+const SERVER_VERSION = '0.1.17';
+const CATALOG = JSON.parse(
+  fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'),
+);
+const SCOPES = CATALOG.scopes;
+const TOOLS = CATALOG.tools;
+const AGENTS = ['antigravity', 'claude-code', 'cursor', 'codex', 'gemini-cli', 'windsurf', 'github-copilot', 'opencode', 'lainnya'];
 
 function resolveDefaultDataPath() {
   if (process.env.FLOWMINGO_DATA_PATH) {
@@ -25,6 +37,10 @@ function resolveDefaultDataPath() {
 
 const DATA_PATH = resolveDefaultDataPath();
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
 function slugify(input) {
   return String(input || '')
     .trim()
@@ -38,6 +54,25 @@ function normalizeStatus(raw) {
   if (['selesai', 'done', 'completed', 'finished'].includes(s)) return 'selesai';
   if (['proses', 'in_progress', 'progress', 'doing', 'wip'].includes(s)) return 'proses';
   return 'belum';
+}
+
+const nowIso = () => new Date().toISOString();
+const has = (obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key);
+const argStr = (args, key) => (typeof args?.[key] === 'string' && args[key].trim() ? args[key].trim() : null);
+const strList = (val) => (Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : []);
+const optStr = (val) => (typeof val === 'string' && val.trim() ? val.trim() : null);
+let idCounter = 0;
+const newItemId = (prefix) => `${prefix}-${Date.now().toString(16)}${(idCounter++).toString(16)}`;
+
+function normalizeFolder(raw) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return cleaned || null;
+}
+
+function ensureInArray(state, key, value) {
+  if (!Array.isArray(state[key])) state[key] = [];
+  if (!state[key].includes(value)) state[key].push(value);
 }
 
 function extractWikiLinks(markdown) {
@@ -55,16 +90,30 @@ function extractWikiLinks(markdown) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// State & permissions
+// ---------------------------------------------------------------------------
+
+function normalizeMcpSettings(raw) {
+  const permissions = {};
+  for (const scope of SCOPES) {
+    const saved = raw?.permissions?.[scope.id] ?? {};
+    const read = typeof saved.read === 'boolean' ? saved.read : Boolean(scope.defaultRead);
+    const writeRaw = typeof saved.write === 'boolean' ? saved.write : Boolean(scope.defaultWrite);
+    permissions[scope.id] = { read, write: Boolean(scope.hasWrite) && read && writeRaw };
+  }
+  return { enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : true, permissions };
+}
+
 function normalizeState(raw) {
   const obj = raw && typeof raw === 'object' ? { ...raw } : {};
   if (typeof obj.projectName !== 'string') obj.projectName = 'Proyek Aktif';
   if (typeof obj.rootPath !== 'string') obj.rootPath = '';
   if (typeof obj.selectedAgent !== 'string') obj.selectedAgent = 'antigravity';
-  if (!Array.isArray(obj.features)) obj.features = [];
-  if (!Array.isArray(obj.wikis)) obj.wikis = [];
-  if (!Array.isArray(obj.wikiFolders)) obj.wikiFolders = [];
-  if (!Array.isArray(obj.skills)) obj.skills = [];
-  if (!Array.isArray(obj.mcpLogs)) obj.mcpLogs = [];
+  for (const key of ['features', 'wikis', 'wikiFolders', 'skills', 'mcpLogs']) {
+    if (!Array.isArray(obj[key])) obj[key] = [];
+  }
+  obj.mcpSettings = normalizeMcpSettings(obj.mcpSettings);
   return obj;
 }
 
@@ -86,259 +135,285 @@ function saveStateFile(state) {
   fs.renameSync(tmpPath, DATA_PATH);
 }
 
-const TOOL_DEFINITIONS = [
-  {
-    name: 'list_features',
-    description: 'Daftar fitur di proyek Flowmingo dalam struktur root -> sub-fitur beserta status (belum/proses/selesai), parentId, modul, dan berkas terkait.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        status: { type: 'string', enum: ['belum', 'proses', 'selesai'] },
-        module: { type: 'string' },
-        parentId: { type: 'string', description: "Filter berdasarkan ID induk, atau 'root' untuk fitur utama saja." },
-      },
-    },
-  },
-  {
-    name: 'upsert_feature',
-    description: 'Tambah atau perbarui satu fitur (root atau sub-fitur dengan parentId/parentTitle, serta mendukung array children bersarang) pada struktur proyek Flowmingo.',
-    inputSchema: {
-      type: 'object',
-      required: ['title'],
-      properties: {
-        id: { type: 'string' },
-        title: { type: 'string' },
-        description: { type: 'string' },
-        module: { type: 'string' },
-        status: { type: 'string', enum: ['belum', 'proses', 'selesai'] },
-        parentId: { type: 'string', description: 'ID fitur root/induk jika ini sub-fitur.' },
-        parentTitle: { type: 'string', description: 'Judul fitur root/induk (otomatis dislugifikasi menjadi parentId).' },
-        children: { type: 'array', items: { type: 'object' }, description: 'Daftar sub-fitur bersarang di bawah fitur ini.' },
-        files: { type: 'array', items: { type: 'string' } },
-        wikiSlug: { type: 'string' },
-        relatedFeatureIds: { type: 'array', items: { type: 'string' } },
-        startDate: { type: 'string', description: 'Tanggal mulai YYYY-MM-DD.' },
-        dueDate: { type: 'string', description: 'Tenggat waktu YYYY-MM-DD.' },
-        priority: { type: 'string', enum: ['rendah', 'sedang', 'tinggi'] },
-        checklist: { type: 'array', items: { type: 'object' }, description: 'Daftar sub-task checklist bertanggal.' },
-      },
-    },
-  },
-  {
-    name: 'set_feature_status',
-    description: 'Ubah status fitur (belum, proses, atau selesai) berdasarkan id atau judul fitur.',
-    inputSchema: {
-      type: 'object',
-      required: ['status'],
-      properties: {
-        id: { type: 'string' },
-        title: { type: 'string' },
-        status: { type: 'string', enum: ['belum', 'proses', 'selesai'] },
-      },
-    },
-  },
-  {
-    name: 'sync_project_structure',
-    description: 'Isi atau sinkronkan pohon struktur fitur (mendukung parentId maupun array children bersarang untuk root -> sub-fitur) dan halaman wiki dari codebase proyek yang sudah ada sekaligus.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        projectName: { type: 'string' },
-        rootPath: { type: 'string' },
-        features: { type: 'array', items: { type: 'object' } },
-        wikis: { type: 'array', items: { type: 'object' } },
-      },
-    },
-  },
-  {
-    name: 'list_wiki',
-    description: 'Daftar seluruh halaman Wiki proyek beserta tag dan sumbernya.',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'get_wiki',
-    description: 'Baca isi halaman Wiki Markdown berdasarkan slug atau judul.',
-    inputSchema: {
-      type: 'object',
-      required: ['slug'],
-      properties: { slug: { type: 'string' } },
-    },
-  },
-  {
-    name: 'upsert_wiki',
-    description: 'Buat atau perbarui halaman Wiki bergaya Obsidian (mendukung [[Wikilink]]) untuk dokumentasi proyek.',
-    inputSchema: {
-      type: 'object',
-      required: ['title', 'content'],
-      properties: {
-        slug: { type: 'string' },
-        title: { type: 'string' },
-        content: { type: 'string' },
-        folder: { type: 'string', description: 'Subfolder Obsidian Vault opsional (mis. Penjelasan).' },
-        tags: { type: 'array', items: { type: 'string' } },
-      },
-    },
-  },
-  {
-    name: 'get_graph',
-    description: 'Ambil graf hubungan antar fitur, modul, skill, dan [[Wikilink]] di proyek.',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'list_skills',
-    description: 'Daftar ringkas seluruh Skill (SKILL.md) proyek beserta trigger dan deskripsinya.',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'get_skill',
-    description: 'Baca instruksi lengkap SKILL.md berdasarkan id atau nama skill.',
-    inputSchema: {
-      type: 'object',
-      required: ['id'],
-      properties: { id: { type: 'string' } },
-    },
-  },
-  {
-    name: 'upsert_skill',
-    description: 'Buat atau perbarui Skill (SKILL.md) proyek agar dapat dipakai semua coding agent.',
-    inputSchema: {
-      type: 'object',
-      required: ['name', 'instructions'],
-      properties: {
-        id: { type: 'string' },
-        name: { type: 'string' },
-        category: { type: 'string', description: 'Kelompok/grup skill (mis. UI, Develop, Testing, Docs).' },
-        description: { type: 'string' },
-        triggers: { type: 'array', items: { type: 'string' } },
-        instructions: { type: 'string' },
-        tags: { type: 'array', items: { type: 'string' } },
-        linkedModules: { type: 'array', items: { type: 'string' } },
-      },
-    },
-  },
-];
+function scopeAllowed(state, scope, write) {
+  const settings = state.mcpSettings;
+  if (settings?.enabled === false) return false;
+  const perm = settings?.permissions?.[scope];
+  return Boolean(perm?.read) && (!write || Boolean(perm?.write));
+}
 
-function appendLog(state, tool, summary) {
-  state.mcpLogs.unshift({
-    id: `mcp-${Date.now()}`,
-    tool,
-    summary,
-    timestamp: new Date().toISOString(),
-  });
+const toolAllowed = (state, meta) => scopeAllowed(state, meta.scope, meta.access === 'write');
+const scopeLabel = (id) => SCOPES.find((s) => s.id === id)?.label ?? id;
+
+function toolDefinitions(state) {
+  return TOOLS.filter((t) => toolAllowed(state, t)).map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+    annotations: { readOnlyHint: t.access === 'read', destructiveHint: Boolean(t.risky) },
+  }));
+}
+
+function appendLog(state, tool, summary, status = 'ok') {
+  state.mcpLogs.unshift({ id: newItemId('mcp'), tool, summary, status, timestamp: nowIso() });
   state.mcpLogs = state.mcpLogs.slice(0, 30);
 }
 
-function resolveParentId(args, selfId, inheritedParentId = null) {
-  const rawInherited = inheritedParentId ? String(inheritedParentId).trim() : '';
-  let candidate = null;
-  if (rawInherited) {
-    candidate = rawInherited;
-  } else if (args?.parentId && String(args.parentId).trim()) {
-    candidate = slugify(args.parentId);
-  } else if (args?.parentTitle && String(args.parentTitle).trim()) {
-    candidate = slugify(args.parentTitle);
+// ---------------------------------------------------------------------------
+// Lookups
+// ---------------------------------------------------------------------------
+
+function findFeatureIndex(state, id, title) {
+  const raw = typeof id === 'string' ? id.trim() : '';
+  if (raw) {
+    const slug = slugify(raw);
+    const i = state.features.findIndex((f) => f.id === raw || f.id === slug);
+    if (i >= 0) return i;
   }
-  return candidate && candidate !== selfId ? candidate : null;
+  const t = typeof title === 'string' ? title.trim().toLowerCase() : '';
+  if (t) return state.features.findIndex((f) => String(f.title || '').trim().toLowerCase() === t);
+  return -1;
 }
 
-function upsertFeature(state, args, inheritedParentId = null, inheritedModule = null) {
-  const title = String(args?.title || '').trim();
-  if (!title) throw new Error("Parameter 'title' wajib diisi.");
-  const id = args?.id ? slugify(args.id) : slugify(title);
-  const moduleName =
-    String(args?.module || '').trim() ||
-    String(inheritedModule || '').trim() ||
-    'Umum';
-  const item = {
-    id,
-    title,
-    description: String(args?.description || '').trim(),
-    module: moduleName,
-    status: normalizeStatus(args?.status),
-    parentId: resolveParentId(args, id, inheritedParentId),
-    files: Array.isArray(args?.files) ? args.files.map((f) => String(f).trim()).filter(Boolean) : [],
-    wikiSlug: args?.wikiSlug ? slugify(args.wikiSlug) : undefined,
-    relatedFeatureIds: Array.isArray(args?.relatedFeatureIds)
-      ? args.relatedFeatureIds.map((r) => slugify(r))
-      : [],
-    startDate: typeof args?.startDate === 'string' && args.startDate.trim() ? args.startDate.trim() : undefined,
-    dueDate: typeof args?.dueDate === 'string' && args.dueDate.trim() ? args.dueDate.trim() : undefined,
-    priority: ['rendah', 'sedang', 'tinggi'].includes(String(args?.priority || '').toLowerCase())
-      ? String(args.priority).toLowerCase()
-      : undefined,
-    checklist: Array.isArray(args?.checklist) ? args.checklist : undefined,
-    source: 'mcp',
-    updatedAt: new Date().toISOString(),
+function requireFeatureIndex(state, args, idKey) {
+  const id = argStr(args, idKey);
+  const title = idKey === 'id' ? argStr(args, 'title') : null;
+  const i = findFeatureIndex(state, id, title);
+  if (i < 0) throw new Error(`Fitur '${id || title || ''}' tidak ditemukan.`);
+  return i;
+}
+
+const parentMatches = (pid, id) => {
+  const p = String(pid || '').trim();
+  return Boolean(p) && (p === id || slugify(p) === id);
+};
+
+function descendantIds(state, rootId) {
+  const out = [];
+  const stack = [rootId];
+  while (stack.length) {
+    const current = stack.pop();
+    for (const f of state.features) {
+      if (parentMatches(f.parentId, current) && f.id !== rootId && !out.includes(f.id)) {
+        out.push(f.id);
+        stack.push(f.id);
+      }
+    }
+  }
+  return out;
+}
+
+function findByIdOrName(list, raw, idKey, nameKey) {
+  const r = String(raw || '').trim();
+  const slug = slugify(r);
+  let i = list.findIndex((x) => x[idKey] === r || x[idKey] === slug);
+  if (i < 0) i = list.findIndex((x) => String(x[nameKey] || '').trim().toLowerCase() === r.toLowerCase());
+  return i;
+}
+
+const wikiIndex = (state, raw) => findByIdOrName(state.wikis, raw, 'slug', 'title');
+const skillIndex = (state, raw) => findByIdOrName(state.skills, raw, 'id', 'name');
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+
+function managedProjects(state) {
+  if (Array.isArray(state.projects) && state.projects.length > 0) return state.projects.map((p) => ({ ...p }));
+  return [{
+    id: slugify(state.projectName),
+    name: state.projectName,
+    description: 'Proyek default workspace',
+    color: '#F97316',
+    rootPath: state.rootPath,
+    updatedAt: nowIso(),
+  }];
+}
+
+function materializeProjects(state) {
+  state.projects = managedProjects(state);
+}
+
+const projectIndex = (projects, raw) => findByIdOrName(projects, raw, 'id', 'name');
+
+function projectStats(state, projectId) {
+  const feats = state.features.filter((f) => f.projectId === projectId);
+  const done = feats.filter((f) => normalizeStatus(f.status) === 'selesai').length;
+  const proses = feats.filter((f) => normalizeStatus(f.status) === 'proses').length;
+  return {
+    features: feats.length,
+    selesai: done,
+    proses,
+    percentDone: feats.length ? Math.round((done * 100) / feats.length) : 0,
   };
-  const idx = state.features.findIndex(
-    (f) => f.id === id || String(f.title || '').toLowerCase() === title.toLowerCase(),
-  );
-  if (idx >= 0) state.features[idx] = item;
-  else state.features.push(item);
+}
+
+function currentSnapshot(state) {
+  return {
+    id: slugify(state.projectName),
+    projectName: state.projectName,
+    rootPath: state.rootPath,
+    selectedAgent: state.selectedAgent,
+    features: state.features,
+    wikis: state.wikis,
+    skills: state.skills,
+    mcpLogs: state.mcpLogs,
+    updatedAt: nowIso(),
+  };
+}
+
+function carryAppFields(prev, next) {
+  for (const key of ['appearance', 'mcpSettings', 'skillCategories']) {
+    if (prev[key] != null) next[key] = prev[key];
+  }
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Upserts (merge: omitted fields are kept)
+// ---------------------------------------------------------------------------
+
+function normalizeChecklist(items) {
+  return items
+    .map((v) => {
+      const text = String(v?.text ?? v?.title ?? '').trim();
+      if (!text) return null;
+      const { title: _ignored, ...rest } = v;
+      return { ...rest, id: optStr(v.id) ?? newItemId('cl'), text, done: v.done === true };
+    })
+    .filter(Boolean);
+}
+
+function upsertFeature(state, args, parent = null) {
+  const title = argStr(args, 'title') ?? 'Fitur Tanpa Nama';
+  const candidateId = argStr(args, 'id') ? slugify(args.id) : slugify(title);
+  const idx = findFeatureIndex(state, candidateId, title);
+  const isNew = idx < 0;
+  const item = isNew ? {} : { ...state.features[idx] };
+  const id = item.id || candidateId;
+  item.id = id;
+  item.title = title;
+
+  if (typeof args.description === 'string') item.description = args.description.trim();
+  else if (isNew) item.description = '';
+
+  if (argStr(args, 'module')) item.module = argStr(args, 'module');
+  else if (isNew) item.module = String(parent?.module || '').trim() || 'Umum';
+
+  if (typeof args.status === 'string') item.status = normalizeStatus(args.status);
+  else if (isNew) item.status = 'belum';
+
+  if (parent) {
+    item.parentId = parent.id && parent.id !== id ? parent.id : null;
+  } else if (has(args, 'parentId') || has(args, 'parentTitle')) {
+    const raw = argStr(args, 'parentId') ? slugify(args.parentId) : argStr(args, 'parentTitle') ? slugify(args.parentTitle) : null;
+    item.parentId = raw && raw !== id ? raw : null;
+  } else if (isNew) {
+    item.parentId = null;
+  }
+
+  if (has(args, 'projectId')) item.projectId = optStr(args.projectId);
+  else if (isNew) item.projectId = typeof parent?.projectId === 'string' ? parent.projectId : null;
+
+  if (Array.isArray(args.files)) item.files = strList(args.files);
+  else if (isNew) item.files = [];
+
+  if (has(args, 'wikiSlug')) item.wikiSlug = optStr(args.wikiSlug) ? slugify(args.wikiSlug) : null;
+  else if (isNew) item.wikiSlug = null;
+
+  if (Array.isArray(args.relatedFeatureIds)) item.relatedFeatureIds = strList(args.relatedFeatureIds).map(slugify);
+  else if (isNew) item.relatedFeatureIds = [];
+
+  for (const key of ['startDate', 'dueDate']) {
+    if (has(args, key)) {
+      if (optStr(args[key])) item[key] = optStr(args[key]);
+      else delete item[key];
+    }
+  }
+
+  if (has(args, 'priority')) {
+    const pr = String(args.priority || '').trim().toLowerCase();
+    if (['rendah', 'sedang', 'tinggi'].includes(pr)) item.priority = pr;
+    else delete item.priority;
+  }
+
+  if (Array.isArray(args.checklist)) item.checklist = normalizeChecklist(args.checklist);
+  else if (isNew) item.checklist = [];
+
+  if (isNew) item.source = 'mcp';
+  item.updatedAt = nowIso();
+
+  if (isNew) state.features.push(item);
+  else state.features[idx] = item;
   return item;
 }
 
-function upsertFeatureTree(state, args, inheritedParentId = null, inheritedModule = null) {
-  const item = upsertFeature(state, args, inheritedParentId, inheritedModule);
+function upsertFeatureTree(state, args, parent = null) {
+  const item = upsertFeature(state, args, parent);
   let count = 1;
-  if (Array.isArray(args?.children)) {
-    for (const child of args.children) {
-      if (child?.title && String(child.title).trim()) {
-        const res = upsertFeatureTree(state, child, item.id, item.module);
-        count += res.count;
-      }
-    }
+  for (const child of Array.isArray(args?.children) ? args.children : []) {
+    if (argStr(child, 'title')) count += upsertFeatureTree(state, child, item).count;
   }
   return { item, count };
 }
 
 function upsertWiki(state, args) {
-  const title = String(args?.title || '').trim();
-  if (!title) throw new Error("Parameter 'title' wajib diisi.");
-  const slug = args?.slug ? slugify(args.slug) : slugify(title);
-  const folder = typeof args?.folder === 'string'
-    ? args.folder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-    : '';
-  const page = {
-    slug,
-    title,
-    content: String(args?.content || ''),
-    folder: folder || undefined,
-    tags: Array.isArray(args?.tags) ? args.tags.map((t) => String(t).trim()).filter(Boolean) : [],
-    source: 'mcp',
-    updatedAt: new Date().toISOString(),
-  };
-  if (folder) {
-    if (!Array.isArray(state.wikiFolders)) state.wikiFolders = [];
-    if (!state.wikiFolders.includes(folder)) state.wikiFolders.push(folder);
-  }
+  const title = argStr(args, 'title') ?? 'Catatan';
+  const slug = argStr(args, 'slug') ? slugify(args.slug) : slugify(title);
   const idx = state.wikis.findIndex((w) => w.slug === slug);
-  if (idx >= 0) state.wikis[idx] = page;
-  else state.wikis.push(page);
+  const isNew = idx < 0;
+  const page = isNew ? {} : { ...state.wikis[idx] };
+  page.slug = slug;
+  page.title = title;
+  if (typeof args.content === 'string') page.content = args.content;
+  else if (isNew) page.content = '';
+  if (has(args, 'folder')) {
+    const folder = normalizeFolder(args.folder);
+    if (folder) {
+      ensureInArray(state, 'wikiFolders', folder);
+      page.folder = folder;
+    } else {
+      delete page.folder;
+    }
+  }
+  if (Array.isArray(args.tags)) page.tags = strList(args.tags);
+  else if (isNew) page.tags = [];
+  if (isNew) page.source = 'mcp';
+  page.updatedAt = nowIso();
+  if (isNew) state.wikis.push(page);
+  else state.wikis[idx] = page;
   return page;
 }
 
 function upsertSkill(state, args) {
-  const name = String(args?.name || '').trim();
-  if (!name) throw new Error("Parameter 'name' wajib diisi.");
-  const id = args?.id ? slugify(args.id) : slugify(name);
-  const strArr = (val) =>
-    Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : [];
-  const skill = {
-    id,
-    name,
-    category: typeof args?.category === 'string' && args.category.trim() ? args.category.trim() : undefined,
-    description: String(args?.description || '').trim(),
-    triggers: strArr(args?.triggers),
-    instructions: String(args?.instructions || ''),
-    tags: strArr(args?.tags),
-    linkedModules: strArr(args?.linkedModules),
-    source: 'mcp',
-    updatedAt: new Date().toISOString(),
-  };
+  const name = argStr(args, 'name') ?? 'skill-baru';
+  const id = argStr(args, 'id') ? slugify(args.id) : slugify(name);
   const idx = state.skills.findIndex((s) => s.id === id);
-  if (idx >= 0) state.skills[idx] = skill;
-  else state.skills.push(skill);
+  const isNew = idx < 0;
+  const skill = isNew ? {} : { ...state.skills[idx] };
+  skill.id = id;
+  skill.name = name;
+  if (has(args, 'category')) {
+    const cat = optStr(args.category);
+    if (cat) {
+      ensureInArray(state, 'skillCategories', cat);
+      skill.category = cat;
+    } else {
+      delete skill.category;
+    }
+  }
+  if (typeof args.description === 'string') skill.description = args.description.trim();
+  else if (isNew) skill.description = '';
+  if (typeof args.instructions === 'string') skill.instructions = args.instructions;
+  else if (isNew) skill.instructions = '';
+  for (const key of ['triggers', 'tags', 'linkedModules']) {
+    if (Array.isArray(args[key])) skill[key] = strList(args[key]);
+    else if (isNew) skill[key] = [];
+  }
+  if (isNew) skill.source = 'mcp';
+  skill.updatedAt = nowIso();
+  if (isNew) state.skills.push(skill);
+  else state.skills[idx] = skill;
   return skill;
 }
 
@@ -352,20 +427,15 @@ function buildGraph(state) {
       modules.add(f.module);
       edges.push({ source: `module:${slugify(f.module)}`, target: `feature:${f.id}`, kind: 'module' });
     }
+    if (f.wikiSlug) edges.push({ source: `feature:${f.id}`, target: `wiki:${f.wikiSlug}`, kind: 'docs' });
     if (f.parentId && String(f.parentId).trim()) {
-      edges.push({
-        source: `feature:${slugify(f.parentId)}`,
-        target: `feature:${f.id}`,
-        kind: 'hierarchy',
-      });
+      edges.push({ source: `feature:${slugify(f.parentId)}`, target: `feature:${f.id}`, kind: 'hierarchy' });
     }
-    if (f.wikiSlug) {
-      edges.push({ source: `feature:${f.id}`, target: `wiki:${f.wikiSlug}`, kind: 'docs' });
+    for (const rel of Array.isArray(f.relatedFeatureIds) ? f.relatedFeatureIds : []) {
+      if (rel) edges.push({ source: `feature:${f.id}`, target: `feature:${rel}`, kind: 'related' });
     }
   }
-  for (const m of modules) {
-    nodes.push({ id: `module:${slugify(m)}`, kind: 'module', label: m });
-  }
+  for (const m of modules) nodes.push({ id: `module:${slugify(m)}`, kind: 'module', label: m });
   for (const w of state.wikis) {
     nodes.push({ id: `wiki:${w.slug}`, kind: 'wiki', label: w.title });
     for (const target of extractWikiLinks(w.content)) {
@@ -375,7 +445,495 @@ function buildGraph(state) {
   return { nodes, edges };
 }
 
-function handleLocalJsonRpc(req) {
+function snippet(content, needle) {
+  const pos = content.toLowerCase().indexOf(needle);
+  if (pos < 0) return content.slice(0, 160);
+  const start = Math.max(0, pos - 70);
+  return `${start > 0 ? '…' : ''}${content.slice(start, start + 160).replace(/\n/g, ' ')}`;
+}
+
+// ---------------------------------------------------------------------------
+// Tool handlers: each returns { payload, mutated }
+// ---------------------------------------------------------------------------
+
+const read = (payload) => ({ payload, mutated: false });
+const wrote = (payload) => ({ payload, mutated: true });
+
+const HANDLERS = {
+  get_workspace: (s) => read({
+    projectName: s.projectName,
+    rootPath: s.rootPath,
+    selectedAgent: s.selectedAgent,
+    counts: {
+      features: s.features.length,
+      wikis: s.wikis.length,
+      skills: s.skills.length,
+      projects: managedProjects(s).length,
+      savedProjects: Array.isArray(s.savedProjects) ? s.savedProjects.length : 0,
+    },
+  }),
+  get_summary: (s, a) => {
+    const today = argStr(a, 'today') ?? nowIso().slice(0, 10);
+    const pid = argStr(a, 'projectId');
+    const feats = s.features.filter((f) => !pid || f.projectId === pid);
+    const byStatus = { belum: 0, proses: 0, selesai: 0 };
+    const checklist = { done: 0, total: 0 };
+    const overdue = [];
+    const highPriorityOpen = [];
+    for (const f of feats) {
+      const st = normalizeStatus(f.status);
+      byStatus[st] += 1;
+      if (Array.isArray(f.checklist)) {
+        checklist.total += f.checklist.length;
+        checklist.done += f.checklist.filter((c) => c.done === true).length;
+      }
+      const brief = { id: f.id, title: f.title, status: st, dueDate: f.dueDate ?? null, priority: f.priority ?? null };
+      if (st !== 'selesai') {
+        if (typeof f.dueDate === 'string' && f.dueDate && f.dueDate < today) overdue.push(brief);
+        if (f.priority === 'tinggi') highPriorityOpen.push(brief);
+      }
+    }
+    return read({
+      projectName: s.projectName,
+      projectId: pid,
+      today,
+      total: feats.length,
+      byStatus,
+      percentDone: feats.length ? Math.round((byStatus.selesai * 100) / feats.length) : 0,
+      checklist,
+      overdue,
+      highPriorityOpen,
+    });
+  },
+  update_workspace: (s, a) => {
+    const changed = [];
+    if (argStr(a, 'projectName')) { s.projectName = argStr(a, 'projectName'); changed.push('nama'); }
+    if (typeof a.rootPath === 'string') { s.rootPath = a.rootPath.trim(); changed.push('folder'); }
+    if (argStr(a, 'selectedAgent')) {
+      const agent = argStr(a, 'selectedAgent');
+      if (!AGENTS.includes(agent)) throw new Error(`Agent '${agent}' tidak dikenal.`);
+      s.selectedAgent = agent;
+      changed.push('agent');
+    }
+    if (!changed.length) throw new Error('Tidak ada field yang diubah.');
+    appendLog(s, 'update_workspace', `Workspace diperbarui (${changed.join(', ')})`);
+    return wrote({ projectName: s.projectName, rootPath: s.rootPath, selectedAgent: s.selectedAgent });
+  },
+
+  list_projects: (s) => {
+    const projects = managedProjects(s).map((p) => ({ ...p, stats: projectStats(s, p.id) }));
+    return read({
+      total: projects.length,
+      projects,
+      featuresWithoutProject: s.features.filter((f) => typeof f.projectId !== 'string').length,
+    });
+  },
+  get_project: (s, a) => {
+    const raw = argStr(a, 'id');
+    if (!raw) throw new Error("Parameter 'id' wajib diisi.");
+    const projects = managedProjects(s);
+    const i = projectIndex(projects, raw);
+    if (i < 0) throw new Error(`Proyek '${raw}' tidak ditemukan.`);
+    const p = projects[i];
+    return read({ ...p, stats: projectStats(s, p.id), features: s.features.filter((f) => f.projectId === p.id) });
+  },
+  upsert_project: (s, a) => {
+    const name = argStr(a, 'name');
+    if (!name) throw new Error("Parameter 'name' wajib diisi.");
+    materializeProjects(s);
+    const explicitId = argStr(a, 'id');
+    const idx = explicitId ? projectIndex(s.projects, explicitId) : projectIndex(s.projects, name);
+    const isNew = idx < 0;
+    const item = isNew ? {} : { ...s.projects[idx] };
+    if (isNew) {
+      const base = explicitId ? slugify(explicitId) : slugify(name);
+      item.id = s.projects.some((p) => p.id === base) ? newItemId(base) : base;
+      item.description = '';
+      item.color = '#F97316';
+    }
+    item.name = name;
+    if (typeof a.description === 'string') item.description = a.description.trim();
+    if (argStr(a, 'color')) item.color = argStr(a, 'color');
+    if (typeof a.rootPath === 'string') item.rootPath = a.rootPath.trim();
+    item.updatedAt = nowIso();
+    if (isNew) s.projects.push(item);
+    else s.projects[idx] = item;
+    appendLog(s, 'upsert_project', `Proyek '${name}' ${isNew ? 'ditambahkan' : 'diperbarui'}`);
+    return wrote(item);
+  },
+  delete_project: (s, a) => {
+    const raw = argStr(a, 'id');
+    if (!raw) throw new Error("Parameter 'id' wajib diisi.");
+    materializeProjects(s);
+    const i = projectIndex(s.projects, raw);
+    if (i < 0) throw new Error(`Proyek '${raw}' tidak ditemukan.`);
+    if (s.projects.length <= 1) throw new Error('Proyek terakhir tidak bisa dihapus.');
+    const [removed] = s.projects.splice(i, 1);
+    let released = 0;
+    for (const f of s.features) {
+      if (f.projectId === removed.id) { f.projectId = null; released += 1; }
+    }
+    appendLog(s, 'delete_project', `Proyek '${removed.name}' dihapus (${released} fitur dilepas)`);
+    return wrote({ deleted: removed, releasedFeatures: released });
+  },
+  assign_feature_project: (s, a) => {
+    const i = requireFeatureIndex(s, a, 'featureId');
+    let target = null;
+    const raw = optStr(a.projectId);
+    if (raw) {
+      const projects = managedProjects(s);
+      const pi = projectIndex(projects, raw);
+      if (pi < 0) throw new Error(`Proyek '${raw}' tidak ditemukan.`);
+      materializeProjects(s);
+      target = projects[pi].id;
+    }
+    const fid = s.features[i].id;
+    const ids = [fid, ...(a.includeChildren === false ? [] : descendantIds(s, fid))];
+    const now = nowIso();
+    for (const f of s.features) {
+      if (ids.includes(f.id)) { f.projectId = target; f.updatedAt = now; }
+    }
+    appendLog(s, 'assign_feature_project', `${ids.length} fitur -> proyek ${target ?? '(tanpa proyek)'}`);
+    return wrote({ featureIds: ids, projectId: target });
+  },
+
+  list_saved_projects: (s) => {
+    const list = (Array.isArray(s.savedProjects) ? s.savedProjects : []).map((p) => ({
+      id: p.id,
+      projectName: p.projectName,
+      rootPath: p.rootPath,
+      selectedAgent: p.selectedAgent,
+      features: Array.isArray(p.features) ? p.features.length : 0,
+      wikis: Array.isArray(p.wikis) ? p.wikis.length : 0,
+      updatedAt: p.updatedAt,
+    }));
+    return read({ activeProject: s.projectName, total: list.length, savedProjects: list });
+  },
+  switch_project: (s, a) => {
+    const raw = argStr(a, 'id');
+    if (!raw) throw new Error("Parameter 'id' wajib diisi.");
+    const list = Array.isArray(s.savedProjects) ? s.savedProjects : [];
+    const slug = slugify(raw);
+    const target = list.find(
+      (p) => p.id === raw || p.id === slug || String(p.projectName || '').trim().toLowerCase() === raw.toLowerCase(),
+    );
+    if (!target) throw new Error(`Proyek tersimpan '${raw}' tidak ditemukan.`);
+    const snapshot = currentSnapshot(s);
+    const others = list.filter((p) => p.id !== target.id && p.id !== snapshot.id);
+    const wikis = Array.isArray(target.wikis) ? target.wikis : [];
+    const next = carryAppFields(s, {
+      projectName: target.projectName,
+      rootPath: target.rootPath,
+      selectedAgent: target.selectedAgent,
+      features: target.features,
+      wikis,
+      wikiFolders: [...new Set(wikis.map((w) => w.folder).filter(Boolean))],
+      skills: target.skills,
+      mcpLogs: target.mcpLogs,
+      savedProjects: [snapshot, ...others],
+    });
+    replaceState(s, normalizeState(next));
+    appendLog(s, 'switch_project', `Berpindah ke proyek '${s.projectName}'`);
+    return wrote({ activeProject: s.projectName, rootPath: s.rootPath });
+  },
+  create_project: (s, a) => {
+    const name = argStr(a, 'name');
+    if (!name) throw new Error("Parameter 'name' wajib diisi.");
+    const snapshot = currentSnapshot(s);
+    const newId = slugify(name);
+    const others = (Array.isArray(s.savedProjects) ? s.savedProjects : []).filter(
+      (p) => p.id !== snapshot.id && p.id !== newId,
+    );
+    const next = carryAppFields(s, {
+      projectName: name,
+      rootPath: typeof a.rootPath === 'string' ? a.rootPath.trim() : '',
+      selectedAgent: s.selectedAgent,
+      features: [],
+      wikis: [{
+        slug: 'welcome',
+        title: 'Welcome',
+        content: `# ${name}\n\nCatatan awal untuk proyek *${name}*. Tulis tautan [[arsitektur]] untuk membuat halaman wiki baru.\n`,
+        tags: ['welcome'],
+        source: 'mcp',
+        updatedAt: nowIso(),
+      }],
+      wikiFolders: [],
+      skills: s.skills,
+      mcpLogs: [],
+      savedProjects: [snapshot, ...others],
+    });
+    replaceState(s, normalizeState(next));
+    appendLog(s, 'create_project', `Proyek baru '${name}' dibuat`);
+    return wrote({ activeProject: name, rootPath: s.rootPath });
+  },
+
+  list_features: (s, a) => {
+    const statusFilter = typeof a.status === 'string' ? normalizeStatus(a.status) : null;
+    const modFilter = argStr(a, 'module')?.toLowerCase() ?? null;
+    const hasParent = typeof a.parentId === 'string';
+    const rawParent = hasParent ? a.parentId.trim() : '';
+    const projectFilter = argStr(a, 'projectId');
+    const priorityFilter = argStr(a, 'priority')?.toLowerCase() ?? null;
+    const query = argStr(a, 'query')?.toLowerCase() ?? null;
+    const items = s.features.filter((f) => {
+      if (statusFilter && normalizeStatus(f.status) !== statusFilter) return false;
+      if (modFilter && !String(f.module || '').toLowerCase().includes(modFilter)) return false;
+      if (hasParent) {
+        const current = String(f.parentId || '').trim();
+        if (!rawParent || rawParent.toLowerCase() === 'root') {
+          if (current) return false;
+        } else if (!current || slugify(current) !== slugify(rawParent)) {
+          return false;
+        }
+      }
+      if (projectFilter) {
+        const current = String(f.projectId || '').trim();
+        if (projectFilter.toLowerCase() === 'none' ? Boolean(current) : current !== projectFilter) return false;
+      }
+      if (priorityFilter && f.priority !== priorityFilter) return false;
+      if (query && !`${f.title || ''}\n${f.description || ''}`.toLowerCase().includes(query)) return false;
+      return true;
+    });
+    return read({ projectName: s.projectName, total: items.length, features: items });
+  },
+  get_feature: (s, a) => {
+    const f = { ...s.features[requireFeatureIndex(s, a, 'id')] };
+    f.children = s.features
+      .filter((c) => parentMatches(c.parentId, f.id))
+      .map((c) => ({ id: c.id, title: c.title, status: c.status }));
+    if (f.wikiSlug) {
+      const wi = wikiIndex(s, f.wikiSlug);
+      if (wi >= 0) f.wiki = s.wikis[wi];
+    }
+    return read(f);
+  },
+  upsert_feature: (s, a) => {
+    if (!argStr(a, 'title')) throw new Error("Parameter 'title' wajib diisi.");
+    const parentRaw = argStr(a, 'parentId') ?? argStr(a, 'parentTitle');
+    const pi = parentRaw ? findFeatureIndex(s, parentRaw, parentRaw) : -1;
+    const parent = pi >= 0 ? { ...s.features[pi] } : null;
+    const { item, count } = upsertFeatureTree(s, a, parent);
+    const subInfo = count > 1 ? ` + ${count - 1} sub-fitur` : '';
+    appendLog(s, 'upsert_feature', `Fitur '${item.title}' (${item.status})${subInfo}`);
+    return wrote(item);
+  },
+  set_feature_status: (s, a) => {
+    const status = normalizeStatus(a.status);
+    const f = s.features[requireFeatureIndex(s, a, 'id')];
+    f.status = status;
+    f.updatedAt = nowIso();
+    appendLog(s, 'set_feature_status', `Status '${f.title}' -> ${status}`);
+    return wrote(f);
+  },
+  delete_feature: (s, a) => {
+    const removed = s.features[requireFeatureIndex(s, a, 'id')];
+    const cascade = a.cascade === true;
+    const gone = [removed.id, ...(cascade ? descendantIds(s, removed.id) : [])];
+    s.features = s.features.filter((f) => !gone.includes(f.id));
+    for (const f of s.features) {
+      if (!cascade && parentMatches(f.parentId, removed.id)) f.parentId = removed.parentId ?? null;
+      if (Array.isArray(f.relatedFeatureIds)) f.relatedFeatureIds = f.relatedFeatureIds.filter((r) => !gone.includes(r));
+    }
+    appendLog(s, 'delete_feature', `Fitur '${removed.title}' dihapus (${gone.length} item)`);
+    return wrote({ deletedIds: gone });
+  },
+  upsert_checklist_item: (s, a) => {
+    const f = s.features[requireFeatureIndex(s, a, 'featureId')];
+    if (!Array.isArray(f.checklist)) f.checklist = [];
+    const itemId = argStr(a, 'itemId');
+    let entry = itemId ? f.checklist.find((c) => c.id === itemId) : null;
+    if (!entry) {
+      const text = argStr(a, 'text');
+      if (!text) throw new Error("Parameter 'text' wajib untuk item baru.");
+      entry = { id: itemId ?? newItemId('cl'), text, done: false };
+      f.checklist.push(entry);
+    }
+    if (argStr(a, 'text')) entry.text = argStr(a, 'text');
+    if (typeof a.done === 'boolean') entry.done = a.done;
+    for (const key of ['startDate', 'dueDate']) {
+      if (has(a, key)) {
+        if (optStr(a[key])) entry[key] = optStr(a[key]);
+        else delete entry[key];
+      }
+    }
+    f.updatedAt = nowIso();
+    appendLog(s, 'upsert_checklist_item', `Checklist '${entry.text}' pada '${f.title}'`);
+    return wrote(entry);
+  },
+  toggle_checklist_item: (s, a) => checklistAction(s, a, 'toggle_checklist_item'),
+  delete_checklist_item: (s, a) => checklistAction(s, a, 'delete_checklist_item'),
+  sync_project_structure: (s, a) => {
+    if (argStr(a, 'projectName')) s.projectName = argStr(a, 'projectName');
+    if (argStr(a, 'rootPath')) s.rootPath = argStr(a, 'rootPath');
+    let fc = 0;
+    let wc = 0;
+    for (const f of Array.isArray(a.features) ? a.features : []) {
+      if (argStr(f, 'title')) fc += upsertFeatureTree(s, f).count;
+    }
+    for (const w of Array.isArray(a.wikis) ? a.wikis : []) {
+      if (argStr(w, 'title')) { upsertWiki(s, w); wc += 1; }
+    }
+    appendLog(s, 'sync_project_structure', `Sinkronisasi ${fc} fitur & ${wc} halaman wiki`);
+    return wrote({ syncedFeatures: fc, syncedWikis: wc, projectName: s.projectName });
+  },
+
+  list_wiki: (s, a) => {
+    const folder = normalizeFolder(a.folder);
+    const wikis = s.wikis
+      .filter((w) => !folder || w.folder === folder)
+      .map((w) => ({ slug: w.slug, title: w.title, folder: w.folder ?? null, tags: w.tags, source: w.source, updatedAt: w.updatedAt }));
+    return read({ total: wikis.length, wikis });
+  },
+  get_wiki: (s, a) => {
+    const i = wikiIndex(s, a.slug);
+    if (i < 0) throw new Error(`Halaman wiki '${slugify(a.slug)}' tidak ditemukan.`);
+    return read(s.wikis[i]);
+  },
+  search_wiki: (s, a) => {
+    const q = argStr(a, 'query')?.toLowerCase();
+    if (!q) throw new Error("Parameter 'query' wajib diisi.");
+    const limit = Math.min(Math.max(Number(a.limit) || 20, 1), 100);
+    const results = s.wikis
+      .filter((w) =>
+        String(w.title || '').toLowerCase().includes(q) ||
+        String(w.content || '').toLowerCase().includes(q) ||
+        strList(w.tags).some((t) => t.toLowerCase().includes(q)))
+      .slice(0, limit)
+      .map((w) => ({ slug: w.slug, title: w.title, folder: w.folder ?? null, snippet: snippet(String(w.content || ''), q) }));
+    return read({ query: q, total: results.length, results });
+  },
+  list_wiki_folders: (s) => read({
+    folders: [...new Set([...strList(s.wikiFolders), ...s.wikis.map((w) => w.folder).filter(Boolean)])].sort(),
+  }),
+  upsert_wiki: (s, a) => {
+    if (!argStr(a, 'title')) throw new Error("Parameter 'title' wajib diisi.");
+    const page = upsertWiki(s, a);
+    appendLog(s, 'upsert_wiki', `Wiki '${page.title}'`);
+    return wrote(page);
+  },
+  move_wiki: (s, a) => {
+    const raw = argStr(a, 'slug');
+    if (!raw) throw new Error("Parameter 'slug' wajib diisi.");
+    const i = wikiIndex(s, raw);
+    if (i < 0) throw new Error(`Halaman wiki '${raw}' tidak ditemukan.`);
+    const folder = normalizeFolder(a.folder);
+    const page = s.wikis[i];
+    if (folder) { ensureInArray(s, 'wikiFolders', folder); page.folder = folder; } else delete page.folder;
+    page.updatedAt = nowIso();
+    appendLog(s, 'move_wiki', `Wiki '${page.title}' -> ${folder ?? '(root)'}`);
+    return wrote({ slug: page.slug, folder: page.folder ?? null });
+  },
+  delete_wiki: (s, a) => {
+    const raw = argStr(a, 'slug');
+    if (!raw) throw new Error("Parameter 'slug' wajib diisi.");
+    const i = wikiIndex(s, raw);
+    if (i < 0) throw new Error(`Halaman wiki '${raw}' tidak ditemukan.`);
+    const [removed] = s.wikis.splice(i, 1);
+    for (const f of s.features) if (f.wikiSlug === removed.slug) f.wikiSlug = null;
+    appendLog(s, 'delete_wiki', `Wiki '${removed.title}' dihapus`);
+    return wrote({ deleted: removed.slug });
+  },
+
+  list_skills: (s, a) => {
+    const cat = argStr(a, 'category')?.toLowerCase();
+    const skills = s.skills
+      .filter((k) => !cat || String(k.category || '').toLowerCase() === cat)
+      .map((k) => ({
+        id: k.id, name: k.name, category: k.category ?? null, description: k.description,
+        triggers: k.triggers, tags: k.tags, linkedModules: k.linkedModules,
+      }));
+    return read({ total: skills.length, skills });
+  },
+  get_skill: (s, a) => {
+    const i = skillIndex(s, a.id);
+    if (i < 0) throw new Error(`Skill '${slugify(a.id)}' tidak ditemukan.`);
+    return read(s.skills[i]);
+  },
+  list_skill_categories: (s) => read({
+    categories: [...new Set([...strList(s.skillCategories), ...s.skills.map((k) => k.category).filter(Boolean)])],
+  }),
+  upsert_skill: (s, a) => {
+    if (!argStr(a, 'name')) throw new Error("Parameter 'name' wajib diisi.");
+    const skill = upsertSkill(s, a);
+    appendLog(s, 'upsert_skill', `Skill '${skill.name}'`);
+    return wrote(skill);
+  },
+  delete_skill: (s, a) => {
+    const raw = argStr(a, 'id');
+    if (!raw) throw new Error("Parameter 'id' wajib diisi.");
+    const i = skillIndex(s, raw);
+    if (i < 0) throw new Error(`Skill '${raw}' tidak ditemukan.`);
+    const [removed] = s.skills.splice(i, 1);
+    appendLog(s, 'delete_skill', `Skill '${removed.name}' dihapus`);
+    return wrote({ deleted: removed.id });
+  },
+
+  get_graph: (s) => read(buildGraph(s)),
+  scan_project: () => {
+    throw new Error('Akses file proyek hanya tersedia saat aplikasi desktop Flowmingo berjalan.');
+  },
+  read_project_file: () => {
+    throw new Error('Akses file proyek hanya tersedia saat aplikasi desktop Flowmingo berjalan.');
+  },
+  list_mcp_logs: (s, a) => {
+    const limit = Math.min(Math.max(Number(a.limit) || 30, 1), 100);
+    const logs = s.mcpLogs.slice(0, limit);
+    return read({ total: logs.length, logs });
+  },
+};
+
+function checklistAction(s, a, name) {
+  const f = s.features[requireFeatureIndex(s, a, 'featureId')];
+  const itemId = argStr(a, 'itemId');
+  if (!itemId) throw new Error("Parameter 'itemId' wajib diisi.");
+  if (!Array.isArray(f.checklist)) throw new Error('Fitur ini belum punya checklist.');
+  const pos = f.checklist.findIndex((c) => c.id === itemId);
+  if (pos < 0) throw new Error(`Item checklist '${itemId}' tidak ditemukan.`);
+  let payload;
+  if (name === 'delete_checklist_item') {
+    const [removed] = f.checklist.splice(pos, 1);
+    appendLog(s, name, `Checklist '${removed.text}' dihapus`);
+    payload = { deleted: removed };
+  } else {
+    const entry = f.checklist[pos];
+    entry.done = typeof a.done === 'boolean' ? a.done : !entry.done;
+    appendLog(s, name, `Checklist '${entry.text}' -> ${entry.done ? 'selesai' : 'belum'}`);
+    payload = entry;
+  }
+  f.updatedAt = nowIso();
+  return wrote(payload);
+}
+
+function replaceState(target, next) {
+  for (const key of Object.keys(target)) delete target[key];
+  Object.assign(target, next);
+}
+
+const RESOURCES = [
+  ['flowmingo://workspace', 'Info Workspace Aktif', 'workspace'],
+  ['flowmingo://projects', 'Daftar Proyek', 'projects'],
+  ['flowmingo://features', 'Daftar Fitur Proyek', 'features'],
+  ['flowmingo://wiki', 'Semua Halaman Wiki', 'wiki'],
+  ['flowmingo://skills', 'Semua Skill Proyek (SKILL.md)', 'skills'],
+  ['flowmingo://graph', 'Knowledge Graph Fitur & Wiki', 'graph'],
+];
+
+function readResource(state, uri) {
+  switch (uri) {
+    case 'flowmingo://workspace': return HANDLERS.get_workspace(state).payload;
+    case 'flowmingo://projects': return managedProjects(state);
+    case 'flowmingo://features': return state.features;
+    case 'flowmingo://wiki': return state.wikis;
+    case 'flowmingo://skills': return state.skills;
+    default: return buildGraph(state);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC
+// ---------------------------------------------------------------------------
+
+export function handleLocalJsonRpc(req, stateArg) {
   const id = req?.id ?? null;
   const method = req?.method || '';
   if (method.startsWith('notifications/') || (req?.id === undefined && method === 'initialized')) {
@@ -388,117 +946,35 @@ function handleLocalJsonRpc(req) {
       result: {
         protocolVersion: '2025-03-26',
         capabilities: { tools: { listChanged: true }, resources: { subscribe: false, listChanged: false } },
-        serverInfo: { name: 'flowmingo-mcp-stdio', version: '0.1.16' },
+        serverInfo: { name: 'flowmingo-mcp-stdio', version: SERVER_VERSION },
       },
     };
   }
   if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
-  if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOL_DEFINITIONS } };
+
+  const persist = !stateArg;
+  const state = stateArg ? stateArg : loadStateFile();
+  if (stateArg) replaceState(state, normalizeState(state));
+
+  if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: toolDefinitions(state) } };
 
   if (method === 'tools/call') {
     const tool = req?.params?.name;
     const args = req?.params?.arguments || {};
-    const state = loadStateFile();
+    const meta = TOOLS.find((t) => t.name === tool);
+    if (meta && !toolAllowed(state, meta)) {
+      const msg = state.mcpSettings?.enabled === false
+        ? 'Akses MCP sedang dimatikan di Flowmingo › MCP.'
+        : `Akses '${scopeLabel(meta.scope)}' (${meta.access === 'write' ? 'tulis' : 'baca'}) dimatikan di Flowmingo › MCP › Akses Fitur MCP.`;
+      appendLog(state, tool, `Ditolak: ${msg}`, 'denied');
+      if (persist) saveStateFile(state);
+      return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: msg }] } };
+    }
     try {
-      let payload;
-      let mutated = false;
-      if (tool === 'list_features') {
-        const statusFilter = args.status ? normalizeStatus(args.status) : null;
-        const modFilter = args.module ? String(args.module).toLowerCase() : null;
-        const hasParentFilter = typeof args.parentId === 'string';
-        const rawParentFilter = hasParentFilter ? args.parentId.trim() : '';
-        const items = state.features.filter((f) => {
-          const okStatus = !statusFilter || normalizeStatus(f.status) === statusFilter;
-          const okMod = !modFilter || String(f.module || '').toLowerCase().includes(modFilter);
-          let okParent = true;
-          if (hasParentFilter) {
-            const currentPid = f.parentId ? String(f.parentId).trim() : '';
-            if (!rawParentFilter || rawParentFilter.toLowerCase() === 'root') {
-              okParent = !currentPid;
-            } else {
-              okParent = Boolean(currentPid) && slugify(currentPid) === slugify(rawParentFilter);
-            }
-          }
-          return okStatus && okMod && okParent;
-        });
-        payload = { projectName: state.projectName, total: items.length, features: items };
-      } else if (tool === 'upsert_feature') {
-        const res = upsertFeatureTree(state, args);
-        payload = res.item;
-        const subInfo = res.count > 1 ? ` + ${res.count - 1} sub-fitur` : '';
-        appendLog(state, 'upsert_feature', `Fitur '${payload.title}' (${payload.status})${subInfo}`);
-        mutated = true;
-      } else if (tool === 'set_feature_status') {
-        const nextStatus = normalizeStatus(args.status);
-        const tid = args.id ? slugify(args.id) : null;
-        const ttitle = args.title ? String(args.title).trim().toLowerCase() : null;
-        const found = state.features.find(
-          (f) => (tid && f.id === tid) || (ttitle && String(f.title || '').toLowerCase() === ttitle),
-        );
-        if (!found) throw new Error('Fitur tidak ditemukan.');
-        found.status = nextStatus;
-        found.updatedAt = new Date().toISOString();
-        payload = found;
-        appendLog(state, 'set_feature_status', `Status '${found.title}' -> ${nextStatus}`);
-        mutated = true;
-      } else if (tool === 'sync_project_structure') {
-        if (args.projectName) state.projectName = String(args.projectName).trim();
-        if (args.rootPath) state.rootPath = String(args.rootPath).trim();
-        let fc = 0;
-        let wc = 0;
-        for (const f of Array.isArray(args.features) ? args.features : []) {
-          if (f?.title && String(f.title).trim()) {
-            const res = upsertFeatureTree(state, f);
-            fc += res.count;
-          }
-        }
-        for (const w of Array.isArray(args.wikis) ? args.wikis : []) {
-          if (w?.title) { upsertWiki(state, w); wc += 1; }
-        }
-        appendLog(state, 'sync_project_structure', `Sinkronisasi ${fc} fitur & ${wc} halaman wiki`);
-        payload = { syncedFeatures: fc, syncedWikis: wc, projectName: state.projectName };
-        mutated = true;
-      } else if (tool === 'list_wiki') {
-        payload = {
-          total: state.wikis.length,
-          wikis: state.wikis.map((w) => ({ slug: w.slug, title: w.title, tags: w.tags, source: w.source, updatedAt: w.updatedAt })),
-        };
-      } else if (tool === 'get_wiki') {
-        const slug = slugify(args.slug);
-        const found = state.wikis.find((w) => w.slug === slug);
-        if (!found) throw new Error(`Halaman wiki '${slug}' tidak ditemukan.`);
-        payload = found;
-      } else if (tool === 'upsert_wiki') {
-        payload = upsertWiki(state, args);
-        appendLog(state, 'upsert_wiki', `Wiki '${payload.title}'`);
-        mutated = true;
-      } else if (tool === 'get_graph') {
-        payload = buildGraph(state);
-      } else if (tool === 'list_skills') {
-        payload = {
-          total: state.skills.length,
-          skills: state.skills.map((s) => ({
-            id: s.id,
-            name: s.name,
-            description: s.description,
-            triggers: s.triggers,
-            tags: s.tags,
-            linkedModules: s.linkedModules,
-          })),
-        };
-      } else if (tool === 'get_skill') {
-        const id = slugify(args.id);
-        const found = state.skills.find((s) => s.id === id);
-        if (!found) throw new Error(`Skill '${id}' tidak ditemukan.`);
-        payload = found;
-      } else if (tool === 'upsert_skill') {
-        payload = upsertSkill(state, args);
-        appendLog(state, 'upsert_skill', `Skill '${payload.name}'`);
-        mutated = true;
-      } else {
-        throw new Error(`Tool MCP tidak dikenal: ${tool}`);
-      }
-      if (mutated) saveStateFile(state);
+      const handler = HANDLERS[tool];
+      if (!handler) throw new Error(`Tool MCP tidak dikenal: ${tool}`);
+      const { payload, mutated } = handler(state, args);
+      if (mutated && persist) saveStateFile(state);
       return {
         jsonrpc: '2.0',
         id,
@@ -511,13 +987,34 @@ function handleLocalJsonRpc(req) {
       return {
         jsonrpc: '2.0',
         id,
-        result: { isError: true, content: [{ type: 'text', text: String(err.message || err) }] },
+        result: { isError: true, content: [{ type: 'text', text: String(err?.message || err) }] },
       };
     }
   }
 
+  if (method === 'resources/list') {
+    const resources = RESOURCES.filter(([, , scope]) => scopeAllowed(state, scope, false)).map(([uri, name]) => ({
+      uri, name, mimeType: 'application/json',
+    }));
+    return { jsonrpc: '2.0', id, result: { resources } };
+  }
+  if (method === 'resources/read') {
+    const uri = req?.params?.uri || '';
+    const entry = RESOURCES.find(([u]) => u === uri);
+    if (!entry) return { jsonrpc: '2.0', id, error: { code: -32602, message: `Resource tidak dikenal: ${uri}` } };
+    if (!scopeAllowed(state, entry[2], false)) {
+      return { jsonrpc: '2.0', id, error: { code: -32603, message: `Akses resource ${uri} dimatikan di Flowmingo › MCP.` } };
+    }
+    const text = JSON.stringify(readResource(state, uri), null, 2);
+    return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text }] } };
+  }
+
   return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method tidak didukung: ${method}` } };
 }
+
+// ---------------------------------------------------------------------------
+// Transport
+// ---------------------------------------------------------------------------
 
 function forwardToDesktopHttp(rawLine) {
   return new Promise((resolve, reject) => {
@@ -546,30 +1043,34 @@ function forwardToDesktopHttp(rawLine) {
   });
 }
 
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-  if (!process.env.FLOWMINGO_DATA_PATH) {
-    try {
-      const resp = await forwardToDesktopHttp(trimmed);
-      if (resp.body && resp.status !== 202) {
-        process.stdout.write(`${resp.body.trim()}\n`);
+if (isMain) {
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    if (!process.env.FLOWMINGO_DATA_PATH) {
+      try {
+        const resp = await forwardToDesktopHttp(trimmed);
+        if (resp.body && resp.status !== 202) {
+          process.stdout.write(`${resp.body.trim()}\n`);
+        }
+        return;
+      } catch {
+        // Desktop app not running: fall back to direct local store
       }
-      return;
-    } catch {
-      // Desktop app not running: fall back to direct local store
     }
-  }
 
-  try {
-    const parsed = JSON.parse(trimmed);
-    const result = handleLocalJsonRpc(parsed);
-    if (result) {
-      process.stdout.write(`${JSON.stringify(result)}\n`);
+    try {
+      const parsed = JSON.parse(trimmed);
+      const result = handleLocalJsonRpc(parsed);
+      if (result) {
+        process.stdout.write(`${JSON.stringify(result)}\n`);
+      }
+    } catch {
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } })}\n`);
     }
-  } catch {
-    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } })}\n`);
-  }
-});
+  });
+}

@@ -1,0 +1,541 @@
+{
+  "scopes": [
+    {
+      "id": "workspace",
+      "label": "Info Workspace",
+      "description": "Nama proyek aktif, folder repo, agent terpilih, dan ringkasan progres.",
+      "hasWrite": true,
+      "defaultRead": true,
+      "defaultWrite": true
+    },
+    {
+      "id": "projects",
+      "label": "Proyek",
+      "description": "Daftar proyek terkelola (warna, folder) dan penempatan fitur ke proyek.",
+      "hasWrite": true,
+      "defaultRead": true,
+      "defaultWrite": true
+    },
+    {
+      "id": "savedProjects",
+      "label": "Proyek Tersimpan",
+      "description": "Snapshot proyek tersimpan, membuat proyek baru, dan berpindah proyek aktif.",
+      "hasWrite": true,
+      "defaultRead": true,
+      "defaultWrite": false
+    },
+    {
+      "id": "features",
+      "label": "Fitur & Checklist",
+      "description": "Pohon fitur, status, prioritas, tenggat, dan checklist sub-task.",
+      "hasWrite": true,
+      "defaultRead": true,
+      "defaultWrite": true
+    },
+    {
+      "id": "wiki",
+      "label": "Wiki",
+      "description": "Halaman Wiki Markdown bergaya Obsidian beserta foldernya.",
+      "hasWrite": true,
+      "defaultRead": true,
+      "defaultWrite": true
+    },
+    {
+      "id": "skills",
+      "label": "Skill",
+      "description": "Skill (SKILL.md) proyek dan kategorinya.",
+      "hasWrite": true,
+      "defaultRead": true,
+      "defaultWrite": true
+    },
+    {
+      "id": "graph",
+      "label": "Graf",
+      "description": "Graf hubungan fitur, modul, dan [[Wikilink]].",
+      "hasWrite": false,
+      "defaultRead": true,
+      "defaultWrite": false
+    },
+    {
+      "id": "files",
+      "label": "File Proyek",
+      "description": "Memindai dan membaca file teks di folder repo aktif (file sensitif tetap diblokir). Hanya saat aplikasi desktop berjalan.",
+      "hasWrite": false,
+      "defaultRead": false,
+      "defaultWrite": false
+    },
+    {
+      "id": "logs",
+      "label": "Log MCP",
+      "description": "Riwayat panggilan MCP terbaru.",
+      "hasWrite": false,
+      "defaultRead": true,
+      "defaultWrite": false
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_workspace",
+      "scope": "workspace",
+      "access": "read",
+      "description": "Info proyek aktif: nama, folder repo, agent terpilih, dan jumlah fitur/wiki/skill/proyek.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "get_summary",
+      "scope": "workspace",
+      "access": "read",
+      "description": "Ringkasan progres: jumlah per status, persentase selesai, fitur lewat tenggat, dan prioritas tinggi yang belum selesai. Bisa difilter per proyek.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": { "type": "string", "description": "Opsional: batasi ke satu proyek terkelola." },
+          "today": { "type": "string", "description": "Opsional: tanggal acuan YYYY-MM-DD untuk menghitung keterlambatan." }
+        }
+      }
+    },
+    {
+      "name": "update_workspace",
+      "scope": "workspace",
+      "access": "write",
+      "description": "Ubah nama proyek aktif, folder repo, atau agent terpilih.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": { "type": "string" },
+          "rootPath": { "type": "string" },
+          "selectedAgent": {
+            "type": "string",
+            "enum": ["antigravity", "claude-code", "cursor", "codex", "gemini-cli", "windsurf", "github-copilot", "opencode", "lainnya"]
+          }
+        }
+      }
+    },
+    {
+      "name": "list_projects",
+      "scope": "projects",
+      "access": "read",
+      "description": "Daftar semua proyek terkelola beserta jumlah fitur dan progres masing-masing.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "get_project",
+      "scope": "projects",
+      "access": "read",
+      "description": "Detail satu proyek terkelola beserta seluruh fiturnya.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "description": "ID atau nama proyek." } }
+      }
+    },
+    {
+      "name": "upsert_project",
+      "scope": "projects",
+      "access": "write",
+      "description": "Tambah atau perbarui proyek terkelola. Field yang tidak dikirim tetap dipertahankan.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "color": { "type": "string", "description": "Warna hex, mis. #F97316." },
+          "rootPath": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "delete_project",
+      "scope": "projects",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus proyek terkelola. Fiturnya tidak dihapus, hanya dilepas dari proyek. Proyek terakhir tidak bisa dihapus.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string" } }
+      }
+    },
+    {
+      "name": "assign_feature_project",
+      "scope": "projects",
+      "access": "write",
+      "description": "Pindahkan fitur ke proyek terkelola tertentu (projectId kosong/null untuk melepas).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["featureId"],
+        "properties": {
+          "featureId": { "type": "string" },
+          "projectId": { "type": ["string", "null"] },
+          "includeChildren": { "type": "boolean", "description": "Ikut pindahkan seluruh sub-fitur. Default true." }
+        }
+      }
+    },
+    {
+      "name": "list_saved_projects",
+      "scope": "savedProjects",
+      "access": "read",
+      "description": "Daftar proyek tersimpan (snapshot workspace lain) beserta jumlah fitur/wiki, tanpa isi lengkap.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "switch_project",
+      "scope": "savedProjects",
+      "access": "write",
+      "risky": true,
+      "description": "Simpan workspace aktif sebagai snapshot lalu jadikan proyek tersimpan lain sebagai proyek aktif.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "description": "ID atau nama proyek tersimpan." } }
+      }
+    },
+    {
+      "name": "create_project",
+      "scope": "savedProjects",
+      "access": "write",
+      "risky": true,
+      "description": "Simpan workspace aktif sebagai snapshot lalu buat proyek aktif baru yang kosong.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "rootPath": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "list_features",
+      "scope": "features",
+      "access": "read",
+      "description": "Daftar fitur dalam struktur root -> sub-fitur beserta status, prioritas, tenggat, proyek, modul, dan berkas terkait.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["belum", "proses", "selesai"] },
+          "module": { "type": "string" },
+          "parentId": { "type": "string", "description": "Filter ID induk, atau 'root' untuk fitur utama saja." },
+          "projectId": { "type": "string", "description": "Filter proyek terkelola, atau 'none' untuk fitur tanpa proyek." },
+          "priority": { "type": "string", "enum": ["rendah", "sedang", "tinggi"] },
+          "query": { "type": "string", "description": "Cari di judul/deskripsi." }
+        }
+      }
+    },
+    {
+      "name": "get_feature",
+      "scope": "features",
+      "access": "read",
+      "description": "Detail satu fitur beserta sub-fitur langsung dan halaman wiki terkait.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "upsert_feature",
+      "scope": "features",
+      "access": "write",
+      "description": "Tambah atau perbarui fitur (root atau sub-fitur, mendukung children bersarang). Field yang tidak dikirim dipertahankan dari data lama.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "module": { "type": "string" },
+          "projectId": { "type": ["string", "null"], "description": "ID proyek terkelola." },
+          "status": { "type": "string", "enum": ["belum", "proses", "selesai"] },
+          "parentId": { "type": "string", "description": "ID fitur induk jika ini sub-fitur." },
+          "parentTitle": { "type": "string", "description": "Judul fitur induk (otomatis dislugifikasi menjadi parentId)." },
+          "children": { "type": "array", "items": { "type": "object" }, "description": "Sub-fitur bersarang." },
+          "files": { "type": "array", "items": { "type": "string" } },
+          "wikiSlug": { "type": "string" },
+          "relatedFeatureIds": { "type": "array", "items": { "type": "string" } },
+          "startDate": { "type": "string", "description": "YYYY-MM-DD" },
+          "dueDate": { "type": "string", "description": "YYYY-MM-DD" },
+          "priority": { "type": "string", "enum": ["rendah", "sedang", "tinggi"] },
+          "checklist": { "type": "array", "items": { "type": "object" }, "description": "Menimpa seluruh checklist. Untuk satu item gunakan upsert_checklist_item." }
+        }
+      }
+    },
+    {
+      "name": "set_feature_status",
+      "scope": "features",
+      "access": "write",
+      "description": "Ubah status fitur (belum, proses, selesai) berdasarkan id atau judul.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "type": "string", "enum": ["belum", "proses", "selesai"] }
+        }
+      }
+    },
+    {
+      "name": "delete_feature",
+      "scope": "features",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus fitur. Sub-fitur dinaikkan ke induknya, kecuali cascade=true (ikut dihapus).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "cascade": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "upsert_checklist_item",
+      "scope": "features",
+      "access": "write",
+      "description": "Tambah atau ubah satu item checklist pada fitur.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["featureId"],
+        "properties": {
+          "featureId": { "type": "string" },
+          "itemId": { "type": "string", "description": "Kosongkan untuk menambah item baru." },
+          "text": { "type": "string" },
+          "done": { "type": "boolean" },
+          "startDate": { "type": "string" },
+          "dueDate": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "toggle_checklist_item",
+      "scope": "features",
+      "access": "write",
+      "description": "Centang / hapus centang item checklist (tanpa 'done' berarti dibalik).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["featureId", "itemId"],
+        "properties": {
+          "featureId": { "type": "string" },
+          "itemId": { "type": "string" },
+          "done": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "delete_checklist_item",
+      "scope": "features",
+      "access": "write",
+      "description": "Hapus satu item checklist dari fitur.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["featureId", "itemId"],
+        "properties": {
+          "featureId": { "type": "string" },
+          "itemId": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "sync_project_structure",
+      "scope": "features",
+      "access": "write",
+      "description": "Sinkronkan pohon fitur (parentId atau children bersarang) dan halaman wiki dari codebase sekaligus.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": { "type": "string" },
+          "rootPath": { "type": "string" },
+          "features": { "type": "array", "items": { "type": "object" } },
+          "wikis": { "type": "array", "items": { "type": "object" } }
+        }
+      }
+    },
+    {
+      "name": "list_wiki",
+      "scope": "wiki",
+      "access": "read",
+      "description": "Daftar halaman Wiki beserta folder, tag, dan sumbernya.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "folder": { "type": "string", "description": "Opsional: hanya folder ini." } }
+      }
+    },
+    {
+      "name": "get_wiki",
+      "scope": "wiki",
+      "access": "read",
+      "description": "Baca isi halaman Wiki berdasarkan slug atau judul.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["slug"],
+        "properties": { "slug": { "type": "string" } }
+      }
+    },
+    {
+      "name": "search_wiki",
+      "scope": "wiki",
+      "access": "read",
+      "description": "Cari teks di judul, tag, dan isi Wiki. Mengembalikan cuplikan.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string" },
+          "limit": { "type": "number" }
+        }
+      }
+    },
+    {
+      "name": "list_wiki_folders",
+      "scope": "wiki",
+      "access": "read",
+      "description": "Daftar folder Wiki (Obsidian Vault).",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "upsert_wiki",
+      "scope": "wiki",
+      "access": "write",
+      "description": "Buat atau perbarui halaman Wiki (mendukung [[Wikilink]]). Field yang tidak dikirim dipertahankan.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "slug": { "type": "string" },
+          "title": { "type": "string" },
+          "content": { "type": "string" },
+          "folder": { "type": "string", "description": "Subfolder opsional (mis. Penjelasan)." },
+          "tags": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "name": "move_wiki",
+      "scope": "wiki",
+      "access": "write",
+      "description": "Pindahkan halaman Wiki ke folder lain (kosong = root).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["slug"],
+        "properties": {
+          "slug": { "type": "string" },
+          "folder": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "delete_wiki",
+      "scope": "wiki",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus halaman Wiki.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["slug"],
+        "properties": { "slug": { "type": "string" } }
+      }
+    },
+    {
+      "name": "list_skills",
+      "scope": "skills",
+      "access": "read",
+      "description": "Daftar ringkas Skill (SKILL.md) beserta kategori, trigger, dan deskripsi.",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "category": { "type": "string" } }
+      }
+    },
+    {
+      "name": "get_skill",
+      "scope": "skills",
+      "access": "read",
+      "description": "Baca instruksi lengkap SKILL.md berdasarkan id atau nama skill.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string" } }
+      }
+    },
+    {
+      "name": "list_skill_categories",
+      "scope": "skills",
+      "access": "read",
+      "description": "Daftar kategori Skill.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "upsert_skill",
+      "scope": "skills",
+      "access": "write",
+      "description": "Buat atau perbarui Skill (SKILL.md). Field yang tidak dikirim dipertahankan.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "category": { "type": "string", "description": "Kelompok skill (mis. UI, Develop, Testing, Docs)." },
+          "description": { "type": "string" },
+          "triggers": { "type": "array", "items": { "type": "string" } },
+          "instructions": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "linkedModules": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "name": "delete_skill",
+      "scope": "skills",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus Skill.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string" } }
+      }
+    },
+    {
+      "name": "get_graph",
+      "scope": "graph",
+      "access": "read",
+      "description": "Graf hubungan antar fitur, modul, dan [[Wikilink]] di proyek.",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "scan_project",
+      "scope": "files",
+      "access": "read",
+      "description": "Pindai folder repo aktif: daftar file, bahasa, dan stack terdeteksi (file sensitif diabaikan).",
+      "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "read_project_file",
+      "scope": "files",
+      "access": "read",
+      "description": "Baca file teks di folder repo aktif (maks 64 KB, file sensitif diblokir).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["relativePath"],
+        "properties": { "relativePath": { "type": "string" } }
+      }
+    },
+    {
+      "name": "list_mcp_logs",
+      "scope": "logs",
+      "access": "read",
+      "description": "Riwayat panggilan MCP terbaru (termasuk yang ditolak).",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "limit": { "type": "number" } }
+      }
+    }
+  ]
+}
