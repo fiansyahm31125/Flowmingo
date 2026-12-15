@@ -95,11 +95,11 @@ export function SignInView({
   const canClickGoogle = desktop ? oauthStatus.configured && oauthReady : oauthReady;
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+    <div className="h-screen overflow-hidden flex flex-col bg-surface text-on-surface">
       {desktop && (
         <div
           data-tauri-drag-region
-          className="h-9 w-full pl-3 bg-[#070C1D] border-b border-outline flex items-center justify-between shrink-0 select-none"
+          className="h-9 w-full pl-3 bg-surface-container-low border-b border-outline flex items-center justify-between shrink-0 select-none"
         >
           <div
             data-tauri-drag-region
@@ -125,7 +125,7 @@ export function SignInView({
         </div>
       )}
 
-      <main className="flex-1 flex flex-col items-center justify-center px-gutter-lg py-gutter-xl">
+      <main className="flex-1 min-h-0 overflow-y-auto flow-scroll flex flex-col items-center justify-center px-gutter-lg py-gutter-xl">
         <section
           aria-labelledby="sign-in-title"
           className="w-full max-w-md rounded-lg bg-surface-container border border-outline p-gutter-xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.65)] flex flex-col gap-gutter-lg"

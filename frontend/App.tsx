@@ -1110,7 +1110,7 @@ export default function App({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+    <div className="h-screen overflow-hidden flex flex-col bg-surface text-on-surface">
       {desktop && (
         <div
           data-tauri-drag-region
@@ -1178,7 +1178,7 @@ export default function App({
         driveError && (
           <div
             role="alert"
-            className="w-full border-b border-error/40 bg-error/10 px-gutter-lg py-2"
+            className="w-full shrink-0 border-b border-error/40 bg-error/10 px-gutter-lg py-2"
           >
             <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-body-sm">
               <div className="flex items-center gap-2 text-error min-w-0">
@@ -1241,7 +1241,7 @@ export default function App({
           </div>
         )}
 
-      <main className="flex-1 px-gutter-lg sm:px-gutter-xl py-gutter-lg flex flex-col">
+      <main className="flex-1 min-h-0 overflow-y-auto flow-scroll px-gutter-lg sm:px-gutter-xl py-gutter-lg flex flex-col">
         {activeTab === 'features' && (
           <FeaturesView
             projectName={state.projectName}

@@ -22,6 +22,19 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.14',
+    title: 'Header Titlebar (Minimize, Maximize, Exit) & TopBar Tetap Fixed Saat Scroll',
+    date: '2026-12-15',
+    summary:
+      'Memperbaiki shell layout aplikasi agar bar judul desktop (Minimize, Maximize, Exit) serta TopBar navigasi selalu tetap menempel (fixed) di atas dan tidak ikut tergulung saat konten halaman di-scroll.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Header Titlebar (Minimize, Maximize, Exit) dan TopBar kini fixed di bagian atas layar (`h-screen overflow-hidden` + scroll terisolasi pada area konten utama).',
+      },
+    ],
+  },
+  {
     version: '0.1.13',
     title: 'Pengelompokan Skill ala Bookmark Browser & Pratinjau Berkas Task (Gambar, Video, PDF, Kode)',
     date: '2026-12-15',
