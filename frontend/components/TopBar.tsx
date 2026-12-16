@@ -30,6 +30,7 @@ import type {
 } from '../types/flowmingo';
 import { FlamingoLogo } from './FlamingoLogo';
 import { type AppUpdateState, UpdateStatusButton } from './UpdateNotice';
+import { WebModeControl } from './WebModeControl';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -116,7 +117,7 @@ export function TopBar({
 
   return (
     <header className="w-full border-b border-outline bg-surface-container-low/95 shrink-0 select-none">
-      <div className="w-full max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-gutter-sm">
+      <div className="w-full max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
         {/* Brand lockup with Flamingo icon replacing letter F */}
         <div
           aria-label="Flowmingo"
@@ -139,11 +140,11 @@ export function TopBar({
           </div>
         </div>
 
-        {/* 5-Tab Navigation (compact, zero horizontal scrollbar on desktop) */}
-        <nav aria-label="Navigasi utama Flowmingo" className="order-3 md:order-2 w-full md:w-auto min-w-0">
+        {/* 5-Tab Navigation (wraps cleanly on narrow desktop, single row on lg+) */}
+        <nav aria-label="Navigasi utama Flowmingo" className="order-3 lg:order-2 w-full lg:w-auto min-w-0">
           <div
             role="tablist"
-            className="flex items-center justify-center md:justify-start gap-0.5 rounded-full bg-surface-container border border-outline p-1"
+            className="flex items-center justify-center lg:justify-start gap-0.5 rounded-full bg-surface-container border border-outline p-1"
           >
             {TABS.map(({ id, label, icon: Icon }) => {
               const isSelected = activeTab === id;
@@ -190,8 +191,9 @@ export function TopBar({
           </div>
         </nav>
 
-        {/* Status pills, Command Palette, Update button & Account Menu */}
-        <div className="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
+        {/* Status pills, Web Mode, Command Palette, Update button & Account Menu */}
+        <div className="order-2 lg:order-3 flex items-center gap-1.5 shrink-0">
+          <WebModeControl />
           {onOpenCommandPalette && (
             <button
               id="command-palette-btn"

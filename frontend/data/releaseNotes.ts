@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.20',
+    title: 'Mode Web Lokal (http://localhost:4325) & Perbaikan Tumpang Tindih Wiki + TopBar',
+    date: '2026-12-16',
+    summary:
+      'Menambahkan Mode Web tertanam (seperti PostDove / Shellcrab) agar Flowmingo bisa dibuka langsung di browser dengan sinkronisasi real-time ke Desktop, serta memperbaiki tumpang tindih Outgoing Links di Wiki dan clipping sisi kanan TopBar.',
+    items: [
+      {
+        category: 'new',
+        text: 'Mode Web Lokal: klik tombol Web di TopBar untuk menyalakan server web tertanam di http://localhost:4325 dan buka Flowmingo langsung dari browser, lengkap dengan sinkronisasi real-time (SSE) dua arah dengan aplikasi Desktop.',
+      },
+      {
+        category: 'fixed',
+        text: 'Perbaikan bug flexbox di Vault Wiki yang menyebabkan Tautan Keluar / Backlinks menumpuk di atas Preview Markdown (kini memakai alur blok bersih yang mustahil tumpang tindih).',
+      },
+      {
+        category: 'fixed',
+        text: 'Perbaikan TopBar responsif (`lg:flex-nowrap`) agar tombol versi, Mode Web, MCP, dan Menu Akun tidak lagi terpotong di tepi kanan pada jendela desktop 860–1024px.',
+      },
+    ],
+  },
+  {
     version: '0.1.19',
     title: 'Desain Ulang UX: Graph Murni Full-Canvas, Wiki & Skill Hub 2-Kolom Fleksibel & TopBar Rapi',
     date: '2026-12-16',

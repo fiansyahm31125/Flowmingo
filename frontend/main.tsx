@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useRef, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/alata/latin-400.css';
 import '@fontsource/instrument-sans/latin-400.css';
@@ -17,7 +17,12 @@ import type {
   FlowmingoWorkspaceState,
   GoogleAccountProfile,
 } from './types/flowmingo';
-import { backupBeforeUpdate, loadPersistedState } from './utils/desktop';
+import {
+  backupBeforeUpdate,
+  detectWebMirrorHealth,
+  isDesktopRuntime,
+  loadPersistedState,
+} from './utils/desktop';
 import { signInWithGoogleDrive } from './utils/driveAuth';
 import { createInitialState } from './utils/flowmingo';
 import { applyAppearanceToDocument, loadSavedAppearance } from './utils/themes';
@@ -46,6 +51,24 @@ function FlowmingoShell() {
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isDesktopRuntime()) return;
+    let active = true;
+    void detectWebMirrorHealth().then(async (isWeb) => {
+      if (!active || !isWeb) return;
+      const loaded = await loadPersistedState();
+      if (!active) return;
+      setSession({
+        mode: 'local',
+        initialWorkspace: loaded ?? createInitialState(),
+        profile: null,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSignInDrive() {
     setBusy(true);

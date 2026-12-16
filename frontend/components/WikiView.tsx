@@ -1350,18 +1350,18 @@ export function WikiView({
               </div>
             )}
 
-            {/* Scrollable Editor, Preview & Links Body */}
-            <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-gutter-md pr-0.5">
+            {/* Scrollable Editor, Preview & Links Body (block flow — impossible to overlap) */}
+            <div className="flow-scroll flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
             {/* Split / Edit / Preview Area */}
             <div
-              className={`grid gap-gutter-md flex-1 min-h-[340px] ${
+              className={`grid gap-gutter-md ${
                 editorMode === 'split'
-                  ? 'grid-cols-1 lg:grid-cols-2'
+                  ? 'grid-cols-1 xl:grid-cols-2'
                   : 'grid-cols-1'
               }`}
             >
               {(editorMode === 'split' || editorMode === 'edit') && (
-                <div className="relative flex flex-col gap-1.5 min-h-[300px]">
+                <div className="relative flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="wiki-markdown-editor"
@@ -1469,13 +1469,13 @@ export function WikiView({
                         applyWikiSuggestion(suggestMatches[0].title, false);
                       }
                     }}
-                    className="flow-scroll flex-1 min-h-[260px] w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-y"
+                    className="flow-scroll h-[320px] xl:h-[400px] w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-y"
                   />
                 </div>
               )}
 
               {(editorMode === 'split' || editorMode === 'preview') && (
-                <div className="flow-scroll flex-1 min-h-[260px] overflow-y-auto rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3">
+                <div className="rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3 min-h-[220px]">
                   {blocks.map((block, idx) => {
                     if (block.type === 'heading') {
                       const cls =
@@ -1594,7 +1594,7 @@ export function WikiView({
             </div>
 
             {/* Obsidian Outgoing Links & Backlinks Footer */}
-            <div className="shrink-0 pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <div className="pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-sm text-on-surface-variant">
                   Tautan Keluar / Outgoing Links ({outgoingLinks.length})

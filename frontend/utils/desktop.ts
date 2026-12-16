@@ -15,6 +15,24 @@ import { slugify } from './graph';
 import { normalizeMcpSettings } from './mcpPermissions';
 
 const LOCAL_STORAGE_KEY = 'flowmingo.workspace.state.v2';
+let webMirrorDetected = false;
+
+export function isWebMirrorRuntime(): boolean {
+  return webMirrorDetected;
+}
+
+export async function detectWebMirrorHealth(): Promise<boolean> {
+  if (isDesktopRuntime()) return false;
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean; mode?: string };
+    webMirrorDetected = Boolean(data?.ok && data?.mode === 'web');
+    return webMirrorDetected;
+  } catch {
+    return false;
+  }
+}
 
 export function isDesktopRuntime(): boolean {
   try {
@@ -116,6 +134,17 @@ export async function loadPersistedState(): Promise<FlowmingoWorkspaceState | nu
     } catch {
       // Fall back to localStorage if IPC unavailable
     }
+  } else {
+    try {
+      const res = await fetch('/api/state', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as unknown;
+        webMirrorDetected = true;
+        return normalizeLoadedWorkspaceState(data);
+      }
+    } catch {
+      // Not served by Flowmingo Web Mode; fall back to localStorage
+    }
   }
   try {
     const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -130,6 +159,16 @@ export async function savePersistedState(state: FlowmingoWorkspaceState): Promis
   if (isDesktopRuntime()) {
     try {
       await invoke('save_state', { state });
+    } catch {
+      // Keep localStorage mirror updated below
+    }
+  } else if (webMirrorDetected) {
+    try {
+      await fetch('/api/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+      });
     } catch {
       // Keep localStorage mirror updated below
     }
@@ -163,6 +202,15 @@ export async function getMcpStatus(): Promise<McpServerStatus> {
     } catch {
       // Fall through to default info
     }
+  } else if (webMirrorDetected) {
+    try {
+      const res = await fetch('/api/mcp-status', { cache: 'no-store' });
+      if (res.ok) {
+        return (await res.json()) as McpServerStatus;
+      }
+    } catch {
+      // Fall through to default info
+    }
   }
   return {
     running: false,
@@ -176,7 +224,28 @@ export function subscribeWorkspaceUpdates(
   onUpdate: (next: FlowmingoWorkspaceState) => void,
 ): () => void {
   if (!isDesktopRuntime()) {
-    return () => {};
+    if (!webMirrorDetected || typeof EventSource === 'undefined') {
+      return () => {};
+    }
+    let disposed = false;
+    const source = new EventSource('/api/events');
+    const onWorkspace = () => {
+      if (disposed) return;
+      void fetch('/api/state', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!disposed && data) {
+            onUpdate(normalizeLoadedWorkspaceState(data));
+          }
+        })
+        .catch(() => {});
+    };
+    source.addEventListener('workspace', onWorkspace);
+    return () => {
+      disposed = true;
+      source.removeEventListener('workspace', onWorkspace);
+      source.close();
+    };
   }
   let unlistenFn: (() => void) | null = null;
   let disposed = false;

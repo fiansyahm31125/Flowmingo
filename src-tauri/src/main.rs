@@ -2,6 +2,7 @@
 
 mod drive;
 mod mcp;
+mod web_mode;
 
 use mcp::{McpServerStatus, McpSharedState};
 
@@ -509,9 +510,15 @@ fn load_state(app: AppHandle) -> Result<Option<Value>, String> {
 fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
     let normalized = mcp::normalize_workspace_state(state);
     if let Some(shared) = app.try_state::<Arc<McpSharedState>>() {
-        let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = normalized.clone();
-        return shared.persist_locked(&guard);
+        let res = {
+            let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = normalized.clone();
+            shared.persist_locked(&guard)
+        };
+        if let Some(web_mgr) = app.try_state::<Arc<web_mode::WebModeManager>>() {
+            web_mgr.notify_workspace_changed();
+        }
+        return res;
     }
     let primary = state_path(&app)?;
     let backup = state_backup_path(&app)?;
@@ -896,7 +903,18 @@ fn main() {
                 .unwrap_or_else(|| json!({}));
             let mcp_shared = Arc::new(McpSharedState::new(initial, primary, backup));
             app.manage(Arc::clone(&mcp_shared));
-            mcp::start_mcp_server(mcp_shared, app.handle().clone());
+            mcp::start_mcp_server(Arc::clone(&mcp_shared), app.handle().clone());
+
+            let web_mode_cfg = app.path().app_data_dir()?.join("web-mode-v1.json");
+            let web_mode_mgr = web_mode::WebModeManager::load(web_mode_cfg, Arc::clone(&mcp_shared));
+            web_mode_mgr.attach_app(app.handle().clone());
+            let web_mode_boot = Arc::clone(&web_mode_mgr);
+            tauri::async_runtime::spawn(async move {
+                if web_mode_boot.persisted_enabled().await {
+                    let _ = web_mode_boot.start().await;
+                }
+            });
+            app.manage(web_mode_mgr);
 
             if let Some(main_win) = app.get_webview_window("main") {
                 let bounds_file = app.path().app_data_dir()?.join("window-bounds-v1.json");
@@ -989,7 +1007,10 @@ fn main() {
             drive::drive_share_wikis,
             drive::drive_revoke_wiki_share,
             drive::drive_read_shared_wikis,
-            drive::drive_push_shared_wikis
+            drive::drive_push_shared_wikis,
+            web_mode::get_web_mode_status,
+            web_mode::set_web_mode,
+            web_mode::open_web_mode_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Flowmingo");
