@@ -1247,10 +1247,12 @@ export default function App({
         )}
 
       <main
-        className={`flex-1 min-h-0 px-gutter-lg sm:px-gutter-xl py-gutter-md flex flex-col ${
-          activeTab === 'graph' || activeTab === 'wiki' || activeTab === 'skills'
+        className={`flex-1 min-h-0 px-gutter-md sm:px-gutter-lg py-gutter-sm sm:py-gutter-md flex flex-col ${
+          activeTab === 'graph'
             ? 'overflow-hidden'
-            : 'overflow-y-auto flow-scroll'
+            : activeTab === 'wiki' || activeTab === 'skills'
+              ? 'overflow-y-auto md:overflow-hidden flow-scroll'
+              : 'overflow-y-auto flow-scroll'
         }`}
       >
         {activeTab === 'features' && (

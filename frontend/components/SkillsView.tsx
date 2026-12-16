@@ -11,6 +11,7 @@ import {
   FolderOpen,
   FolderOutput,
   FolderPlus,
+  PanelLeft,
   Plus,
   Search,
   Sparkles,
@@ -71,6 +72,7 @@ export function SkillsView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState('');
   const [showRawPreview, setShowRawPreview] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const allGroups = useMemo(() => {
     const set = new Set<string>([...DEFAULT_SKILL_GROUPS, ...skillCategories]);
@@ -183,11 +185,12 @@ export function SkillsView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-0 h-full overflow-hidden">
+    <div className="w-full max-w-7xl mx-auto flex flex-col md:flex-row gap-gutter-md flex-1 min-h-0 h-full">
       {/* Left Sidebar: Skill Catalog */}
+      {sidebarOpen && (
       <aside
         aria-label="Katalog Skill AI"
-        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
+        className="w-full md:w-72 lg:w-80 shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 md:h-full md:min-h-0 max-h-[45vh] md:max-h-none overflow-hidden"
       >
         <div className="flex items-center justify-between gap-2">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -257,50 +260,29 @@ export function SkillsView({
           </form>
         )}
 
-        {/* Browser-bookmark-style Group Filter Bar */}
-        <div
-          role="group"
-          aria-label="Filter kelompok skill"
-          className="flex flex-wrap items-center gap-1"
-        >
-          <button
-            type="button"
-            aria-pressed={activeGroupFilter === 'semua'}
-            onClick={() => setActiveGroupFilter('semua')}
-            className={`px-2 py-0.5 rounded-full border font-label text-[11px] cursor-pointer ${
-              activeGroupFilter === 'semua'
-                ? 'bg-primary text-on-primary border-primary'
-                : 'bg-surface-container-low border-outline text-on-surface-variant hover:text-on-surface'
-            }`}
+        {/* Compact Group Filter Dropdown (scales cleanly to 200+ skills & many groups) */}
+        <div className="flex items-center gap-1.5">
+          <label htmlFor="skill-group-filter" className="sr-only-live">
+            Filter kelompok skill
+          </label>
+          <select
+            id="skill-group-filter"
+            value={activeGroupFilter}
+            onChange={(e) => setActiveGroupFilter(e.target.value)}
+            className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-label text-label-sm text-on-surface"
           >
-            Semua
-          </button>
-          {allGroups.map((grp) => {
-            const count = skills.filter(
-              (s) => (s.category?.trim() || 'Umum') === grp,
-            ).length;
-            if (count === 0 && !skillCategories.includes(grp) && !['UI', 'Develop'].includes(grp)) {
-              return null;
-            }
-            const active = activeGroupFilter === grp;
-            return (
-              <button
-                key={grp}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setActiveGroupFilter(grp)}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-label text-[11px] cursor-pointer ${
-                  active
-                    ? 'bg-primary text-on-primary border-primary'
-                    : 'bg-surface-container-low border-outline text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <Folder className="w-2.5 h-2.5" aria-hidden="true" />
-                <span>{grp}</span>
-                <span className="opacity-75">{count}</span>
-              </button>
-            );
-          })}
+            <option value="semua">Semua Grup ({skills.length})</option>
+            {allGroups.map((grp) => {
+              const count = skills.filter(
+                (s) => (s.category?.trim() || 'Umum') === grp,
+              ).length;
+              return (
+                <option key={grp} value={grp}>
+                  {grp} ({count})
+                </option>
+              );
+            })}
+          </select>
         </div>
 
         <form onSubmit={handleCreateSkill} className="flex flex-col gap-1.5">
@@ -448,11 +430,12 @@ export function SkillsView({
           })}
         </ul>
       </aside>
+      )}
 
       {/* Main Skill Editor & SKILL.md Exporter */}
       <section
         aria-label="Editor SKILL.md"
-        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
+        className="flex-1 min-w-0 rounded-lg bg-surface-container border border-outline p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-sm md:h-full md:min-h-0 overflow-hidden"
       >
         {!currentSkill ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
@@ -466,8 +449,21 @@ export function SkillsView({
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-gutter-sm border-b border-outline">
-              <div className="flex-1 min-w-[200px]">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-gutter-sm border-b border-outline">
+              <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                <button
+                  type="button"
+                  aria-label={sidebarOpen ? 'Sembunyikan katalog skill' : 'Tampilkan katalog skill'}
+                  title={sidebarOpen ? 'Sembunyikan daftar skill' : 'Tampilkan daftar skill'}
+                  onClick={() => setSidebarOpen((v) => !v)}
+                  className={`p-1.5 rounded border cursor-pointer shrink-0 ${
+                    sidebarOpen
+                      ? 'bg-surface-container-low border-outline text-on-surface-variant hover:text-on-surface'
+                      : 'bg-primary/15 border-primary/50 text-primary'
+                  }`}
+                >
+                  <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
                 <label htmlFor="skill-name-input" className="sr-only-live">
                   Nama skill
                 </label>
@@ -562,11 +558,11 @@ export function SkillsView({
             )}
 
             {showRawPreview ? (
-              <pre className="flow-scroll flex-1 overflow-auto rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface whitespace-pre-wrap">
+              <pre className="flow-scroll flex-1 min-h-[320px] overflow-auto rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface whitespace-pre-wrap">
                 {rawSkillMd}
               </pre>
             ) : (
-              <div className="flex-1 flex flex-col gap-gutter-sm min-h-0 overflow-hidden">
+              <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-gutter-sm pr-1">
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-sm">
                   <div className="sm:col-span-3">
                     <label
@@ -678,7 +674,7 @@ export function SkillsView({
                   </div>
                 </div>
 
-                <div className="flex-1 flex flex-col gap-1 min-h-0">
+                <div className="flex-1 flex flex-col gap-1 min-h-[300px]">
                   <label
                     htmlFor="skill-instructions-input"
                     className="font-label text-label-sm text-on-surface-variant"
@@ -691,7 +687,7 @@ export function SkillsView({
                     onChange={(e) =>
                       updateField({ instructions: e.target.value })
                     }
-                    className="flow-scroll flex-1 w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                    className="flow-scroll flex-1 min-h-[280px] w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-y"
                   />
                 </div>
               </div>

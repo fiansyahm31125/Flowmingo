@@ -139,11 +139,11 @@ export function TopBar({
           </div>
         </div>
 
-        {/* 4-Tab Navigation */}
+        {/* 5-Tab Navigation (compact, zero horizontal scrollbar on desktop) */}
         <nav aria-label="Navigasi utama Flowmingo" className="order-3 md:order-2 w-full md:w-auto min-w-0">
           <div
             role="tablist"
-            className="flex items-center gap-1 rounded-full bg-surface-container border border-outline p-1 overflow-x-auto"
+            className="flex items-center justify-center md:justify-start gap-0.5 rounded-full bg-surface-container border border-outline p-1"
           >
             {TABS.map(({ id, label, icon: Icon }) => {
               const isSelected = activeTab === id;
@@ -154,7 +154,7 @@ export function TopBar({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => onSelectTab(id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full font-label text-label-sm lg:text-label-md whitespace-nowrap transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`inline-flex items-center gap-1 px-2 lg:px-2.5 py-1 rounded-full font-label text-[12px] lg:text-label-md whitespace-nowrap transition-colors duration-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     isSelected
                       ? 'bg-primary text-on-primary shadow-[0_0_12px_-3px_rgba(249,115,22,0.6)]'
                       : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
@@ -164,7 +164,7 @@ export function TopBar({
                   <span>{label}</span>
                   {id === 'features' && (
                     <span
-                      className={`px-1.5 py-0.2 rounded-full font-code text-[10px] ${
+                      className={`hidden sm:inline px-1.5 py-0.2 rounded-full font-code text-[10px] ${
                         isSelected
                           ? 'bg-on-primary/15 text-on-primary'
                           : 'bg-surface-container-high text-on-surface-variant'
@@ -175,7 +175,7 @@ export function TopBar({
                   )}
                   {id === 'skills' && skillCount > 0 && (
                     <span
-                      className={`px-1.5 py-0.2 rounded-full font-code text-[10px] ${
+                      className={`hidden sm:inline px-1.5 py-0.2 rounded-full font-code text-[10px] ${
                         isSelected
                           ? 'bg-on-primary/15 text-on-primary'
                           : 'bg-surface-container-high text-on-surface-variant'
@@ -221,7 +221,9 @@ export function TopBar({
                 mcpStatus.running ? 'bg-success' : 'bg-primary'
               }`}
             />
-            <span>MCP :{mcpStatus.port}</span>
+            <span>
+              <span className="hidden xl:inline">MCP </span>:{mcpStatus.port}
+            </span>
           </button>
 
           {updater && <UpdateStatusButton updater={updater} />}

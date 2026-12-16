@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
-  CheckCircle2,
-  Circle,
-  Clock3,
   Compass,
-  Layers,
   Maximize2,
   Play,
   Plus,
@@ -24,7 +20,6 @@ import type {
   SkillItem,
   WikiPage,
 } from '../types/flowmingo';
-import { nextFeatureStatus } from '../utils/flowmingo';
 import {
   buildKnowledgeGraph,
   DEFAULT_GRAPH_FORCES,
@@ -127,8 +122,6 @@ export function GraphView({
   onSelectNodeId,
   onOpenWikiSlug,
   onCreateWikiFromLink,
-  onUpdateFeatureStatus,
-  onOpenFeaturesTab,
 }: GraphViewProps) {
   const [showOrphans, setShowOrphans] = useState(true);
   const [hideUnresolved, setHideUnresolved] = useState(false);
@@ -285,21 +278,6 @@ export function GraphView({
   );
 
   const selectedNode = focusedNodeId ? nodeMap.get(focusedNodeId) ?? null : null;
-  const selectedFeature =
-    selectedNode?.kind === 'feature'
-      ? features.find((f) => f.id === selectedNode.rawId) ?? null
-      : null;
-  const selectedParentFeature =
-    selectedFeature?.parentId
-      ? features.find((f) => f.id === selectedFeature.parentId) ?? null
-      : null;
-  const selectedChildFeatures = useMemo(
-    () =>
-      selectedFeature
-        ? features.filter((f) => f.parentId === selectedFeature.id)
-        : [],
-    [features, selectedFeature],
-  );
   const selectedWiki =
     selectedNode?.kind === 'wiki'
       ? wikis.find((w) => w.slug === selectedNode.rawId) ?? null
@@ -467,13 +445,12 @@ export function GraphView({
         </div>
       </div>
 
-      {/* Canvas + Inspector */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-0 overflow-hidden">
-        <div className="lg:col-span-9 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden h-full min-h-0">
+      {/* Pure Full-Canvas Obsidian Graph */}
+      <div className="flex-1 min-h-0 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden">
           <svg
             role="img"
             aria-label="Peta graf hubungan antar halaman wiki"
-            className="w-full h-full cursor-grab active:cursor-grabbing select-none"
+            className="w-full h-full block cursor-grab active:cursor-grabbing select-none"
             viewBox="0 0 960 600"
             onWheel={(e) => {
               e.preventDefault();
@@ -534,8 +511,8 @@ export function GraphView({
                 <path d="M 0 2 L 8 5 L 0 8 z" fill="#38BDF8" />
               </marker>
             </defs>
-            <rect width="960" height="600" fill="url(#obsidian-dots)" />
-            <rect width="960" height="600" fill="url(#graph-ambient)" pointerEvents="none" />
+            <rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#obsidian-dots)" />
+            <rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#graph-ambient)" pointerEvents="none" />
 
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
               {/* Curved Quadratic Bézier Edges */}
@@ -627,6 +604,16 @@ export function GraphView({
                     className="cursor-pointer"
                     onPointerEnter={() => setHoveredId(node.id)}
                     onPointerLeave={() => setHoveredId(null)}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      if (node.kind === 'wiki') {
+                        if (node.unresolved) {
+                          onCreateWikiFromLink?.(node.label);
+                        } else {
+                          onOpenWikiSlug(node.rawId);
+                        }
+                      }
+                    }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       onSelectNodeId(node.id);
@@ -966,7 +953,7 @@ export function GraphView({
           )}
 
           {/* Legend */}
-          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-md bg-surface-container/90 border border-outline px-3 py-1.5 font-label text-[11px] text-on-surface-variant">
+          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-md bg-surface-container/90 backdrop-blur border border-outline px-3 py-1.5 font-label text-[11px] text-on-surface-variant">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8]" />
               Halaman Wiki
@@ -980,194 +967,47 @@ export function GraphView({
               Tautan Wikilink
             </span>
           </div>
-        </div>
 
-        {/* Right Inspector */}
-        <aside
-          aria-label="Inspektor node graph"
-          className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-md h-full min-h-0 overflow-y-auto flow-scroll"
-        >
-          {!selectedNode ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-gutter-md gap-2">
-              <Layers className="w-6 h-6 text-primary" aria-hidden="true" />
-              <p className="font-title text-title-sm text-on-surface">
-                Pilih Node pada Graph
-              </p>
-              <p className="font-body text-body-sm text-on-surface-variant">
-                Klik node Fitur, Wiki, atau Modul untuk melihat relasi, mengubah status, atau melompat ke halaman Wiki terkait.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-col gap-1">
-                <span className="font-label text-label-sm uppercase text-primary">
-                  {selectedNode.kind === 'feature'
-                    ? 'Fitur Proyek'
-                    : selectedNode.kind === 'wiki'
-                      ? selectedNode.unresolved
-                        ? 'Wiki Belum Dibuat'
-                        : 'Halaman Wiki'
-                      : selectedNode.kind === 'skill'
-                        ? 'Skill AI (SKILL.md)'
-                        : 'Modul Codebase'}
-                </span>
-                <h2 className="font-title text-title-md text-on-surface">
+          {/* Minimal Floating Node Action Pill (does not take layout space) */}
+          {selectedNode && (
+            <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-md bg-surface-container/95 backdrop-blur border border-outline-variant px-3 py-1.5 shadow-lg max-w-[360px]">
+              <div className="min-w-0">
+                <p className="font-title text-[12px] text-on-surface truncate">
                   {selectedNode.label}
-                </h2>
-                <p className="font-code text-body-sm text-on-surface-variant">
-                  {selectedNode.degree} koneksi langsung
+                </p>
+                <p className="font-code text-[10px] text-on-surface-variant">
+                  {selectedNode.degree} koneksi · klik ganda untuk buka
                 </p>
               </div>
-
-              {selectedFeature && (
-                <div className="flex flex-col gap-gutter-sm">
-                  {selectedParentFeature && (
-                    <button
-                      type="button"
-                      onClick={() => onSelectNodeId(`feature:${selectedParentFeature.id}`)}
-                      className="text-left px-2.5 py-1.5 rounded bg-burnt-orange-tint/40 border border-primary/40 text-body-sm text-on-surface hover:border-primary cursor-pointer"
-                    >
-                      <span className="block font-label text-[10px] uppercase text-primary">
-                        Induk (Root)
-                      </span>
-                      <span className="font-label text-label-sm truncate block">
-                        ↳ Bagian dari: {selectedParentFeature.title}
-                      </span>
-                    </button>
-                  )}
-
-                  {selectedChildFeatures.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <span className="font-label text-[11px] text-on-surface-variant">
-                        Sub-fitur ({selectedChildFeatures.length}):
-                      </span>
-                      <ul className="flex flex-col gap-1">
-                        {selectedChildFeatures.map((child) => (
-                          <li key={child.id}>
-                            <button
-                              type="button"
-                              onClick={() => onSelectNodeId(`feature:${child.id}`)}
-                              className="w-full text-left px-2.5 py-1 rounded bg-surface-container-low border border-outline hover:border-primary/60 font-body text-body-sm text-on-surface cursor-pointer truncate"
-                            >
-                              ↳ {child.title}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {selectedFeature.description && (
-                    <p className="font-body text-body-sm text-on-surface-variant">
-                      {selectedFeature.description}
-                    </p>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateFeatureStatus(
-                        selectedFeature.id,
-                        nextFeatureStatus(selectedFeature.status),
-                      )
-                    }
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md hover:border-primary cursor-pointer"
-                  >
-                    {selectedFeature.status === 'selesai' ? (
-                      <CheckCircle2 className="w-4 h-4 text-success" aria-hidden="true" />
-                    ) : selectedFeature.status === 'proses' ? (
-                      <Clock3 className="w-4 h-4 text-primary" aria-hidden="true" />
-                    ) : (
-                      <Circle className="w-4 h-4 text-on-surface-variant" aria-hidden="true" />
-                    )}
-                    <span>Status: {selectedFeature.status.toUpperCase()} (Klik ubah)</span>
-                  </button>
-
-                  {selectedFeature.wikiSlug && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenWikiSlug(selectedFeature.wikiSlug!)}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
-                    >
-                      <BookOpen className="w-4 h-4" aria-hidden="true" />
-                      <span>Buka Dokumentasi Wiki</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {selectedWiki && (
-                <div className="flex flex-col gap-gutter-sm">
-                  <p className="font-body text-body-sm text-on-surface-variant line-clamp-4">
-                    {selectedWiki.content}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => onOpenWikiSlug(selectedWiki.slug)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
-                  >
-                    <BookOpen className="w-4 h-4" aria-hidden="true" />
-                    <span>Buka Halaman di Wiki</span>
-                  </button>
-                </div>
-              )}
-
-              {selectedNode.kind === 'wiki' && selectedNode.unresolved && !selectedWiki && (
-                <div className="flex flex-col gap-gutter-sm">
-                  <p className="font-body text-body-sm text-on-surface-variant">
-                    Tautan <code>[[{selectedNode.label}]]</code> sudah ditulis di catatan lain, tetapi halaman wikinya belum dibuat.
-                  </p>
-                  {onCreateWikiFromLink && (
-                    <button
-                      type="button"
-                      onClick={() => onCreateWikiFromLink(selectedNode.label)}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" aria-hidden="true" />
-                      <span>Buat Halaman Wiki Ini</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {selectedNode.kind === 'module' && (
+              {selectedWiki ? (
                 <button
                   type="button"
-                  onClick={onOpenFeaturesTab}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md hover:border-primary cursor-pointer"
+                  onClick={() => onOpenWikiSlug(selectedWiki.slug)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer shrink-0"
                 >
-                  <Layers className="w-4 h-4" aria-hidden="true" />
-                  <span>Lihat Fitur di Tab Fitur</span>
+                  <BookOpen className="w-3 h-3" aria-hidden="true" />
+                  <span>Buka</span>
                 </button>
-              )}
-
-              <div className="pt-gutter-sm border-t border-outline flex flex-col gap-1.5">
-                <span className="font-label text-label-sm text-on-surface-variant">
-                  Terhubung ke:
-                </span>
-                <ul className="flow-scroll max-h-48 overflow-y-auto flex flex-col gap-1">
-                  {[...connectedToActive]
-                    .filter((id) => id !== selectedNode.id)
-                    .map((id) => {
-                      const target = nodeMap.get(id);
-                      if (!target) return null;
-                      return (
-                        <li key={id}>
-                          <button
-                            type="button"
-                            onClick={() => onSelectNodeId(id)}
-                            className="w-full text-left px-2.5 py-1.5 rounded bg-surface-container-low border border-outline hover:border-primary/60 font-body text-body-sm text-on-surface cursor-pointer truncate"
-                          >
-                            {target.label}
-                          </button>
-                        </li>
-                      );
-                    })}
-                </ul>
-              </div>
-            </>
+              ) : selectedNode.unresolved && onCreateWikiFromLink ? (
+                <button
+                  type="button"
+                  onClick={() => onCreateWikiFromLink(selectedNode.label)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  <span>Buat Wiki</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-label="Hapus pilihan node"
+                onClick={() => onSelectNodeId(null)}
+                className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           )}
-        </aside>
       </div>
     </div>
   );

@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.19',
+    title: 'Desain Ulang UX: Graph Murni Full-Canvas, Wiki & Skill Hub 2-Kolom Fleksibel & TopBar Rapi',
+    date: '2026-12-16',
+    summary:
+      'Merancang ulang tata letak Graph, Wiki, Skill Hub, dan TopBar agar jauh lebih nyaman dan tidak kaku di ukuran jendela desktop standar (860px+).',
+    items: [
+      {
+        category: 'improved',
+        text: 'Graph kini 100% murni kanvas graf penuh tanpa panel inspektor wiki yang menyempitkan layar; klik ganda node (atau tombol pill mengambang) untuk langsung membuka/membuat Wiki.',
+      },
+      {
+        category: 'improved',
+        text: 'Vault Wiki dirancang ulang menjadi tata letak 2-kolom desktop sejak 768px dengan tombol sembunyikan/tampilkan sidebar dan scroll halus agar editor Markdown, Preview, serta Backlinks selalu lega.',
+      },
+      {
+        category: 'improved',
+        text: 'Skill Hub dirancang ulang agar nyaman untuk 200+ skill: filter grup ringkas via dropdown, sidebar folder yang lega, serta area editor & isi instruksi SKILL.md yang bisa di-scroll penuh.',
+      },
+      {
+        category: 'fixed',
+        text: 'Tab navigasi di TopBar dibuat lebih ringkas sehingga seluruh tab tampil utuh tanpa scrollbar horizontal.',
+      },
+    ],
+  },
+  {
     version: '0.1.18',
     title: 'Rilis Ulang MCP Akses Penuh',
     date: '2026-12-16',

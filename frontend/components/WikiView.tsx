@@ -20,6 +20,7 @@ import {
   GripVertical,
   Link2,
   Network,
+  PanelLeft,
   Pencil,
   Plus,
   Search,
@@ -154,6 +155,7 @@ export function WikiView({
     frame: number;
   } | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('split');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [suggest, setSuggest] = useState<WikiSuggestState | null>(null);
@@ -633,11 +635,12 @@ export function WikiView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-gutter-md flex-1 min-h-0 h-full overflow-hidden">
+    <div className="w-full max-w-7xl mx-auto flex flex-col md:flex-row gap-gutter-md flex-1 min-h-0 h-full">
       {/* Left Sidebar: Wiki Vault Explorer */}
+      {sidebarOpen && (
       <aside
         aria-label="Daftar halaman wiki"
-        className="lg:col-span-3 rounded-lg bg-surface-container border border-outline p-gutter-md flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
+        className="w-full md:w-64 lg:w-72 shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 md:h-full md:min-h-0 max-h-[42vh] md:max-h-none overflow-hidden"
       >
         <div className="flex items-center justify-between gap-1">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -1136,11 +1139,12 @@ export function WikiView({
           )}
         </div>
       </aside>
+      )}
 
       {/* Main Editor & Preview */}
       <section
         aria-label="Editor dan pratinjau wiki"
-        className="lg:col-span-9 rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col gap-gutter-sm h-full min-h-0 overflow-hidden"
+        className="flex-1 min-w-0 rounded-lg bg-surface-container border border-outline p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-sm md:h-full md:min-h-0 overflow-hidden"
       >
         {!currentPage ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
@@ -1155,10 +1159,23 @@ export function WikiView({
           </div>
         ) : (
           <>
-            {/* Wiki Page Header with Obsidian Back/Forward History */}
-            <div className="flex flex-wrap items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-outline">
+            {/* Wiki Page Header with Sidebar Toggle & Obsidian Back/Forward History */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-outline">
               <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
                 <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-label={sidebarOpen ? 'Sembunyikan sidebar wiki' : 'Tampilkan sidebar wiki'}
+                    title={sidebarOpen ? 'Sembunyikan daftar catatan' : 'Tampilkan daftar catatan'}
+                    onClick={() => setSidebarOpen((v) => !v)}
+                    className={`p-1.5 rounded border cursor-pointer ${
+                      sidebarOpen
+                        ? 'bg-surface-container-low border-outline text-on-surface-variant hover:text-on-surface'
+                        : 'bg-primary/15 border-primary/50 text-primary'
+                    }`}
+                  >
+                    <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                   <button
                     type="button"
                     aria-label="Halaman sebelumnya"
@@ -1261,7 +1278,7 @@ export function WikiView({
             </div>
 
             {/* Wiki Page Folder & Tags Bar (Full Note CRUD) */}
-            <div className="flex flex-wrap items-center gap-2 text-body-sm">
+            <div className="shrink-0 flex flex-wrap items-center gap-2 text-body-sm">
               <label className="inline-flex items-center gap-1.5 text-on-surface-variant">
                 <Folder className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
                 <span className="sr-only-live">Folder catatan</span>
@@ -1333,16 +1350,18 @@ export function WikiView({
               </div>
             )}
 
+            {/* Scrollable Editor, Preview & Links Body */}
+            <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-gutter-md pr-0.5">
             {/* Split / Edit / Preview Area */}
             <div
-              className={`grid gap-gutter-md flex-1 min-h-0 overflow-hidden ${
+              className={`grid gap-gutter-md flex-1 min-h-[340px] ${
                 editorMode === 'split'
-                  ? 'grid-cols-1 md:grid-cols-2'
+                  ? 'grid-cols-1 lg:grid-cols-2'
                   : 'grid-cols-1'
               }`}
             >
               {(editorMode === 'split' || editorMode === 'edit') && (
-                <div className="relative flex flex-col gap-1.5 min-h-0 h-full overflow-hidden">
+                <div className="relative flex flex-col gap-1.5 min-h-[300px]">
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="wiki-markdown-editor"
@@ -1450,13 +1469,13 @@ export function WikiView({
                         applyWikiSuggestion(suggestMatches[0].title, false);
                       }
                     }}
-                    className="flow-scroll flex-1 min-h-0 w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                    className="flow-scroll flex-1 min-h-[260px] w-full rounded-md bg-surface-container-low border border-outline p-gutter-md font-code text-code-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-y"
                   />
                 </div>
               )}
 
               {(editorMode === 'split' || editorMode === 'preview') && (
-                <div className="flow-scroll flex-1 min-h-0 h-full overflow-y-auto rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3">
+                <div className="flow-scroll flex-1 min-h-[260px] overflow-y-auto rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3">
                   {blocks.map((block, idx) => {
                     if (block.type === 'heading') {
                       const cls =
@@ -1575,7 +1594,7 @@ export function WikiView({
             </div>
 
             {/* Obsidian Outgoing Links & Backlinks Footer */}
-            <div className="shrink-0 max-h-24 overflow-y-auto flow-scroll pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            <div className="shrink-0 pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-sm text-on-surface-variant">
                   Tautan Keluar / Outgoing Links ({outgoingLinks.length})
@@ -1638,6 +1657,7 @@ export function WikiView({
                   </div>
                 )}
               </div>
+            </div>
             </div>
           </>
         )}
