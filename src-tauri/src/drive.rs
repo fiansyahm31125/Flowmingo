@@ -372,8 +372,8 @@ async fn google_authorize(app: &AppHandle, scope: &str, force_consent: bool) -> 
             },
         ),
     ]);
-    open::that_detached(url.as_str())
-        .map_err(|_| "Gagal membuka browser untuk login Google.".to_owned())?;
+    crate::browser::open_url(url.as_str())
+        .map_err(|e| format!("Gagal membuka browser untuk login Google. {e}"))?;
     let code = timeout(Duration::from_secs(180), callback(listener, &state))
         .await
         .map_err(|_| "Waktu login Google habis. Silakan coba lagi.".to_owned())??;

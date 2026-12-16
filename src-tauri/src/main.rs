@@ -2,6 +2,7 @@
 
 mod drive;
 mod mcp;
+mod browser;
 mod web_mode;
 
 use mcp::{McpServerStatus, McpSharedState};

@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.22',
+    title: 'Perbaikan "Browser Not Found" & Koneksi Mode Web',
+    date: '2026-12-17',
+    summary:
+      'Membuka Mode Web dan login Google Drive kini tidak lagi gagal dengan "browser not found", dan Mode Web lebih stabil saat dibuka lewat http://localhost.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Membuka browser (tombol Mode Web dan login Google Drive) kini memakai peluncur bawaan sistem lewat path lengkap dengan beberapa cadangan, sehingga tidak gagal dengan "not found" dan URL login berisi & tidak terpotong. Bila tetap gagal, pesan error menampilkan URL untuk dibuka manual.',
+      },
+      {
+        category: 'fixed',
+        text: 'Mode Web kini juga mendengarkan di IPv6 (::1), sehingga http://localhost:4325 tidak lagi kadang menolak koneksi di Windows.',
+      },
+    ],
+  },
+  {
     version: '0.1.21',
     title: 'Redesign Tampilan: Fitur, MCP, Graph, Wiki, Skills & TopBar',
     date: '2026-12-17',

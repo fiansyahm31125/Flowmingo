@@ -2,7 +2,7 @@ use crate::mcp::{McpSharedState, WORKSPACE_UPDATED_EVENT, normalize_workspace_st
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    net::{Ipv4Addr, SocketAddrV4, TcpListener as StdTcpListener},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener as StdTcpListener},
     path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
@@ -136,6 +136,10 @@ impl WebModeManager {
         let listener = TcpListener::from_std(std_listener)
             .map_err(|e| format!("Gagal memulai listener Web Mode: {e}"))?;
 
+        // `localhost` often resolves to ::1 first on Windows; listen there too
+        // (best effort) so browsers never hit "connection refused".
+        let listener_v6 = bind_loopback_v6(port);
+
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         let mgr = Arc::clone(self);
 
@@ -147,7 +151,7 @@ impl WebModeManager {
                             break;
                         }
                     }
-                    accepted = listener.accept() => {
+                    accepted = accept_any(&listener, listener_v6.as_ref()) => {
                         match accepted {
                             Ok((stream, _)) => {
                                 let conn_mgr = Arc::clone(&mgr);
@@ -213,6 +217,26 @@ impl WebModeManager {
             return Some((bytes, None));
         }
         None
+    }
+}
+
+fn bind_loopback_v6(port: u16) -> Option<TcpListener> {
+    let addr = SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0);
+    let std_listener = StdTcpListener::bind(addr).ok()?;
+    std_listener.set_nonblocking(true).ok()?;
+    TcpListener::from_std(std_listener).ok()
+}
+
+async fn accept_any(
+    v4: &TcpListener,
+    v6: Option<&TcpListener>,
+) -> std::io::Result<(TcpStream, SocketAddr)> {
+    match v6 {
+        Some(v6) => tokio::select! {
+            r = v4.accept() => r,
+            r = v6.accept() => r,
+        },
+        None => v4.accept().await,
     }
 }
 
@@ -614,12 +638,36 @@ pub async fn open_web_mode_url(
     let Some(url) = status.url else {
         return Err("Mode Web belum aktif.".to_owned());
     };
-    open::that(&url).map_err(|e| format!("Gagal membuka browser lokal: {e}"))
+    crate::browser::open_url(&url)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn loopback_listener_accepts_ipv4_and_ipv6_localhost() {
+        let (std_listener, port) = bind_loopback_port(47_610).expect("bind v4");
+        std_listener.set_nonblocking(true).unwrap();
+        let v4 = TcpListener::from_std(std_listener).unwrap();
+        let v6 = bind_loopback_v6(port);
+
+        let client = tokio::spawn(async move {
+            TcpStream::connect(("127.0.0.1", port)).await.expect("connect v4");
+        });
+        let (_, peer) = accept_any(&v4, v6.as_ref()).await.expect("accept v4");
+        assert!(peer.is_ipv4());
+        client.await.unwrap();
+
+        if let Some(v6_listener) = v6.as_ref() {
+            let client = tokio::spawn(async move {
+                TcpStream::connect(("::1", port)).await.expect("connect v6");
+            });
+            let (_, peer) = accept_any(&v4, Some(v6_listener)).await.expect("accept v6");
+            assert!(peer.is_ipv6());
+            client.await.unwrap();
+        }
+    }
 
     #[test]
     fn sanitize_asset_path_blocks_traversal_and_defaults_to_index() {
