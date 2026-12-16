@@ -22,6 +22,35 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.21',
+    title: 'Redesign Tampilan: Fitur, MCP, Graph, Wiki, Skills & TopBar',
+    date: '2026-12-17',
+    summary:
+      'Tampilan baru yang lebih ringkas dan fokus: pohon fitur jadi daftar satu baris dengan panel detail, halaman MCP tiga kolom, Graph kanvas penuh dengan panel node, Wiki langsung dalam mode Baca, dan TopBar yang lebih rapi.',
+    items: [
+      {
+        category: 'improved',
+        text: 'Fitur: pohon fitur kini berupa daftar ringkas (modul, status, sub-fitur) dengan panel detail di kanan untuk status, deskripsi, file, sub-fitur, Prompt AI, Wiki, dan Graph. Progres dan filter status digabung, form tambah fitur jadi satu baris.',
+      },
+      {
+        category: 'improved',
+        text: 'MCP: tiga kolom — daftar coding agent, tiga langkah pemasangan (config, prompt awal, cek koneksi), serta panel akses fitur dan aktivitas.',
+      },
+      {
+        category: 'improved',
+        text: 'Graph: kanvas penuh dengan toolbar mengambang, kontrol zoom, dan panel detail node berisi tetangga yang bisa diklik serta tombol Sorot tetangga.',
+      },
+      {
+        category: 'improved',
+        text: 'Wiki terbuka dalam mode Baca (Edit dan Split tetap tersedia); Tautan keluar dan Backlink pindah ke kolom kanan.',
+      },
+      {
+        category: 'improved',
+        text: 'TopBar: pemilih proyek di samping logo, kotak Cari atau perintah (Ctrl K), status Web dan MCP digabung, versi pindah ke menu akun. Skills: tombol utama Ekspor ke Agent, Duplikat dan Hapus di menu ⋯.',
+      },
+    ],
+  },
+  {
     version: '0.1.20',
     title: 'Mode Web Lokal (http://localhost:4325) & Perbaikan Tumpang Tindih Wiki + TopBar',
     date: '2026-12-16',
