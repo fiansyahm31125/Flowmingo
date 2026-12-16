@@ -154,7 +154,7 @@ export function WikiView({
     active: boolean;
     frame: number;
   } | null>(null);
-  const [editorMode, setEditorMode] = useState<EditorMode>('split');
+  const [editorMode, setEditorMode] = useState<EditorMode>('preview');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -1221,7 +1221,7 @@ export function WikiView({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <div className="flex items-center rounded bg-surface-container-low border border-outline p-0.5">
-                  {(['split', 'edit', 'preview'] as const).map((m) => (
+                  {(['preview', 'edit', 'split'] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
@@ -1237,7 +1237,7 @@ export function WikiView({
                         ? 'Split'
                         : m === 'edit'
                           ? 'Edit'
-                          : 'Preview'}
+                          : 'Baca'}
                     </button>
                   ))}
                 </div>
@@ -1352,9 +1352,10 @@ export function WikiView({
 
             {/* Scrollable Editor, Preview & Links Body (block flow — impossible to overlap) */}
             <div className="flow-scroll flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
+            <div className="flex flex-col xl:flex-row gap-gutter-md xl:gap-gutter-lg">
             {/* Split / Edit / Preview Area */}
             <div
-              className={`grid gap-gutter-md ${
+              className={`flex-1 min-w-0 grid gap-gutter-md content-start ${
                 editorMode === 'split'
                   ? 'grid-cols-1 xl:grid-cols-2'
                   : 'grid-cols-1'
@@ -1475,7 +1476,13 @@ export function WikiView({
               )}
 
               {(editorMode === 'split' || editorMode === 'preview') && (
-                <div className="rounded-md bg-surface-container-low border border-outline p-gutter-lg flex flex-col gap-3 min-h-[220px]">
+                <div
+                  className={`flex flex-col gap-3 min-h-[220px] ${
+                    editorMode === 'preview'
+                      ? 'max-w-3xl px-1 sm:px-gutter-sm py-gutter-sm font-body text-[15px] leading-relaxed'
+                      : 'rounded-md bg-surface-container-low border border-outline p-gutter-lg'
+                  }`}
+                >
                   {blocks.map((block, idx) => {
                     if (block.type === 'heading') {
                       const cls =
@@ -1593,24 +1600,27 @@ export function WikiView({
               )}
             </div>
 
-            {/* Obsidian Outgoing Links & Backlinks Footer */}
-            <div className="pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
+            {/* Obsidian Outgoing Links & Backlinks rail */}
+            <aside
+              aria-label="Tautan halaman"
+              className="pt-gutter-sm border-t border-outline grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 content-start gap-gutter-md xl:w-72 xl:shrink-0 xl:pt-0 xl:border-t-0 xl:border-l xl:pl-gutter-lg"
+            >
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-sm text-on-surface-variant">
-                  Tautan Keluar / Outgoing Links ({outgoingLinks.length})
+                  Tautan keluar · {outgoingLinks.length}
                 </span>
                 {outgoingLinks.length === 0 ? (
                   <p className="font-body text-body-sm text-on-surface-variant/80">
                     Tulis <code>[[create a link]]</code> di editor untuk membuat tautan ke wiki baru.
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap xl:flex-col gap-1.5">
                     {outgoingLinks.map((link) => (
                       <button
                         key={link.slug}
                         type="button"
                         onClick={() => handleNavigateWikiLink(link.target)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-label text-label-sm cursor-pointer ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 xl:py-2 rounded-md border font-label text-label-sm text-left cursor-pointer ${
                           link.exists
                             ? 'bg-surface-container-low border-outline hover:border-[#38BDF8] text-on-surface'
                             : 'bg-burnt-orange-tint/40 border-primary/50 border-dashed hover:bg-burnt-orange-tint/70 text-primary'
@@ -1630,7 +1640,7 @@ export function WikiView({
 
               <div className="flex flex-col gap-1.5">
                 <span className="font-label text-label-sm text-on-surface-variant">
-                  Tautan Balik / Backlinks ({backlinks.length})
+                  Backlink · {backlinks.length}
                 </span>
                 {backlinks.length === 0 ? (
                   <p className="font-body text-body-sm text-on-surface-variant/80">
@@ -1638,7 +1648,7 @@ export function WikiView({
                     <code>[[{currentPage.title}]]</code>.
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap xl:flex-col gap-1.5">
                     {backlinks.map((bl) => (
                       <button
                         key={`${bl.kind}-${bl.id}`}
@@ -1646,7 +1656,7 @@ export function WikiView({
                         onClick={() => {
                           if (bl.kind === 'wiki') navigateToSlug(bl.id);
                         }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-container-low border border-outline hover:border-primary/60 font-label text-label-sm text-on-surface cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 xl:py-2 rounded-md bg-surface-container-low border border-outline hover:border-primary/60 font-label text-label-sm text-on-surface text-left cursor-pointer"
                       >
                         <span className="text-primary uppercase text-[10px]">
                           {bl.kind === 'wiki' ? 'Wiki' : 'Fitur'}
@@ -1657,6 +1667,7 @@ export function WikiView({
                   </div>
                 )}
               </div>
+            </aside>
             </div>
             </div>
           </>

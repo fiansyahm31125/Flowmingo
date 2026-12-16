@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  MoreHorizontal,
   Trash2,
   User,
 } from 'lucide-react';
@@ -71,6 +72,7 @@ export function SkillsView({
   const [newGroupName, setNewGroupName] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
   const [showRawPreview, setShowRawPreview] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -450,7 +452,7 @@ export function SkillsView({
         ) : (
           <>
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-gutter-sm border-b border-outline">
-              <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+              <div className="flex items-center gap-1.5 flex-1 min-w-[240px]">
                 <button
                   type="button"
                   aria-label={sidebarOpen ? 'Sembunyikan katalog skill' : 'Tampilkan katalog skill'}
@@ -467,20 +469,29 @@ export function SkillsView({
                 <label htmlFor="skill-name-input" className="sr-only-live">
                   Nama skill
                 </label>
-                <input
-                  id="skill-name-input"
-                  type="text"
-                  value={currentSkill.name}
-                  onChange={(e) => updateField({ name: e.target.value })}
-                  className="w-full bg-transparent font-code text-headline-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded px-1"
-                />
+                <div className="flex-1 min-w-0">
+                  <input
+                    id="skill-name-input"
+                    type="text"
+                    value={currentSkill.name}
+                    onChange={(e) => updateField({ name: e.target.value })}
+                    className="w-full bg-transparent font-code text-headline-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded px-1"
+                  />
+                  <p className="px-1 font-body text-body-sm text-on-surface-variant truncate">
+                    {currentSkill.category ?? 'Umum'}
+                    {currentSkill.linkedModules.length > 0
+                      ? ` · modul ${currentSkill.linkedModules.join(', ')}`
+                      : ''}
+                    {' · disimpan otomatis'}
+                  </p>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setShowRawPreview((v) => !v)}
-                  className={`px-2.5 py-1.5 rounded border font-label text-label-sm cursor-pointer ${
+                  className={`h-10 px-3 rounded-md border font-label text-label-md cursor-pointer ${
                     showRawPreview
                       ? 'bg-primary text-on-primary border-primary'
                       : 'bg-surface-container-high border-outline text-on-surface-variant hover:text-on-surface'
@@ -497,7 +508,7 @@ export function SkillsView({
                       `SKILL.md "${currentSkill.name}" disalin`,
                     )
                   }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary hover:text-primary cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-10 px-3 rounded-md bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md hover:border-primary hover:text-primary cursor-pointer"
                 >
                   {copiedKey === 'skill-md' ? (
                     <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
@@ -508,7 +519,36 @@ export function SkillsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={() => void handleExportToAgentDir()}
+                  title="Simpan sebagai <skill>/SKILL.md ke folder .agents/skills, .claude/skills, atau folder pilihan Anda"
+                  className="inline-flex items-center gap-1.5 h-10 px-4 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
+                >
+                  <FolderOutput className="w-4 h-4" aria-hidden="true" />
+                  <span>Ekspor ke Agent</span>
+                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label="Opsi lain: duplikat atau hapus skill"
+                    aria-haspopup="menu"
+                    aria-expanded={moreOpen}
+                    onClick={() => setMoreOpen((o) => !o)}
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-md border border-outline-variant text-on-surface hover:border-primary/60 cursor-pointer"
+                  >
+                    <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  {moreOpen && (
+                    <>
+                      <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
+                      <div
+                        role="menu"
+                        className="absolute right-0 mt-1.5 w-48 z-50 rounded-md bg-surface-container border border-outline-variant p-1.5 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.75)] text-body-sm"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false);
                     const copyName = `${currentSkill.name}-copy`;
                     const newId = onUpsertSkill({
                       name: copyName,
@@ -521,30 +561,28 @@ export function SkillsView({
                     });
                     setSelectedId(newId);
                     onAnnounce(`Skill "${currentSkill.name}" diduplikasi`);
-                  }}
-                  title="Duplikasi skill ini"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant font-label text-label-sm hover:border-primary hover:text-primary cursor-pointer"
-                >
-                  <CopyPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Duplikat</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleExportToAgentDir()}
-                  title="Simpan sebagai <skill>/SKILL.md ke folder .agents/skills, .claude/skills, atau folder pilihan Anda"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer"
-                >
-                  <FolderOutput className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Ekspor ke Agent</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Hapus skill ${currentSkill.name}`}
-                  onClick={() => onDeleteSkill(currentSkill.id)}
-                  className="p-1.5 rounded text-on-surface-variant hover:text-error hover:bg-error/10 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                </button>
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-on-surface hover:bg-surface-container-high cursor-pointer"
+                        >
+                          <CopyPlus className="w-4 h-4 text-primary" aria-hidden="true" />
+                          <span>Duplikat</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            onDeleteSkill(currentSkill.id);
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded text-left text-error hover:bg-error/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          <span>Hapus skill</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 

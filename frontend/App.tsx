@@ -1252,6 +1252,8 @@ export default function App({
             ? 'overflow-hidden'
             : activeTab === 'wiki' || activeTab === 'skills'
               ? 'overflow-y-auto md:overflow-hidden flow-scroll'
+              : activeTab === 'features'
+                ? 'overflow-y-auto lg:overflow-hidden flow-scroll'
               : 'overflow-y-auto flow-scroll'
         }`}
       >

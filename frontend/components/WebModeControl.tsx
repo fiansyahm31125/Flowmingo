@@ -17,7 +17,8 @@ const INACTIVE: WebModeStatus = {
   bindAddress: '127.0.0.1',
 };
 
-export function WebModeControl() {
+export function WebModeControl({ variant = 'standalone' }: { variant?: 'standalone' | 'grouped' } = {}) {
+  const grouped = variant === 'grouped';
   const desktop = isDesktopRuntime();
   const webMirror = isWebMirrorRuntime();
   const [status, setStatus] = useState<WebModeStatus>(INACTIVE);
@@ -80,7 +81,9 @@ export function WebModeControl() {
     return (
       <span
         title="Flowmingo sedang berjalan melalui Mode Web (tersinkron ke Desktop)"
-        className="inline-flex items-center gap-1 h-8 px-2 rounded border border-success/40 bg-success-container/60 text-on-success-container font-code text-[11px] whitespace-nowrap shrink-0"
+        className={`inline-flex items-center gap-1 px-2 rounded font-code text-[11px] whitespace-nowrap shrink-0 text-on-success-container ${
+          grouped ? 'h-7 bg-success-container/60' : 'h-8 border border-success/40 bg-success-container/60'
+        }`}
       >
         <Globe className="w-3 h-3 shrink-0" aria-hidden="true" />
         <span>Web</span>
@@ -100,10 +103,16 @@ export function WebModeControl() {
             ? `Matikan Mode Web (aktif di http://localhost:${status.port})`
             : 'Aktifkan Mode Web agar Flowmingo bisa dibuka langsung di browser (http://localhost:4325)'
         }
-        className={`inline-flex items-center gap-1 h-8 px-2 rounded border font-label text-[11px] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+        className={`inline-flex items-center gap-1 px-2 rounded font-label text-[11px] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+          grouped ? 'h-7' : 'h-8 border'
+        } ${
           status.enabled
-            ? 'border-success/50 bg-success-container/70 text-on-success-container hover:border-success'
-            : 'border-outline bg-surface-container-high text-on-surface-variant hover:text-on-surface hover:border-primary/60'
+            ? grouped
+              ? 'bg-success-container/70 text-on-success-container'
+              : 'border-success/50 bg-success-container/70 text-on-success-container hover:border-success'
+            : grouped
+              ? 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest'
+              : 'border-outline bg-surface-container-high text-on-surface-variant hover:text-on-surface hover:border-primary/60'
         }`}
       >
         <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -122,7 +131,9 @@ export function WebModeControl() {
           onClick={() => void openInBrowser()}
           title={`Buka Flowmingo di browser: http://localhost:${status.port}`}
           aria-label={`Buka Mode Web di http://localhost:${status.port}`}
-          className="inline-flex items-center gap-1 h-8 px-2 rounded border border-outline bg-surface-container-high hover:border-primary/60 font-code text-[11px] text-on-surface transition-colors cursor-pointer whitespace-nowrap"
+          className={`inline-flex items-center gap-1 px-2 rounded font-code text-[11px] text-on-surface transition-colors cursor-pointer whitespace-nowrap ${
+            grouped ? 'h-7 hover:bg-surface-container-highest' : 'h-8 border border-outline bg-surface-container-high hover:border-primary/60'
+          }`}
         >
           <span>:{status.port}</span>
           <ExternalLink className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />

@@ -283,6 +283,18 @@ export function GraphView({
       ? wikis.find((w) => w.slug === selectedNode.rawId) ?? null
       : null;
 
+  const selectedNeighbors = useMemo(() => {
+    if (!selectedNode) return [] as GraphNode[];
+    const ids = new Set<string>();
+    for (const e of graph.edges) {
+      if (e.source === selectedNode.id) ids.add(e.target);
+      if (e.target === selectedNode.id) ids.add(e.source);
+    }
+    return [...ids]
+      .map((id) => nodeMap.get(id))
+      .filter((n): n is GraphNode => Boolean(n));
+  }, [selectedNode, graph.edges, nodeMap]);
+
   const needle = searchQuery.trim().toLowerCase();
 
   function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
@@ -306,145 +318,7 @@ export function GraphView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto flex flex-col gap-gutter-md flex-1 min-h-0 h-full overflow-hidden">
-      {/* Toolbar */}
-      <div className="shrink-0 rounded-lg bg-surface-container border border-outline px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
-        <div>
-          <h1 className="font-headline text-headline-md text-on-surface">
-            Obsidian Wiki Graph
-          </h1>
-          <p className="font-body text-body-sm text-on-surface-variant">
-            {positionedNodes.length} halaman wiki · {graph.edges.length} tautan <code>[[Wikilink]]</code>. Seret node untuk merapikan atau klik untuk melihat detail.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-gutter-sm">
-
-          <div className="relative">
-            <label htmlFor="graph-search" className="sr-only-live">
-              Cari node di graph
-            </label>
-            <Search
-              className="w-3.5 h-3.5 text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              id="graph-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Sorot node..."
-              className="w-40 rounded-md bg-surface-container-low border border-outline pl-8 pr-2.5 py-1 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            />
-          </div>
-
-          <div className="flex items-center gap-1 border border-outline rounded-md bg-surface-container-low p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setLayoutMode((m) => (m === 'force' ? 'radial' : 'force'));
-                setNodeOverrides({});
-              }}
-              title="Ganti mode tata letak Graph (Force / Radial)"
-              className="px-2 py-1 rounded font-label text-[11px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
-            >
-              {layoutMode === 'force' ? 'Force' : 'Radial'}
-            </button>
-            <button
-              type="button"
-              aria-pressed={showLabels}
-              onClick={() => setShowLabels((v) => !v)}
-              title="Tampilkan/sembunyikan label teks node"
-              className={`px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
-                showLabels
-                  ? 'bg-primary/20 text-primary'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Label
-            </button>
-            {focusedNodeId && (
-              <button
-                type="button"
-                aria-pressed={localGraphOnly}
-                onClick={() => setLocalGraphOnly((v) => !v)}
-                title="Local Graph: hanya tampilkan node terpilih & tetangga terdekat"
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
-                  localGraphOnly
-                    ? 'bg-primary text-on-primary'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-              >
-                <Compass className="w-3 h-3" aria-hidden="true" />
-                <span>Local</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setAnimating((a) => !a)}
-              title="Animate: putar simulasi pertumbuhan graph secara bertahap"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
-                animating
-                  ? 'bg-primary text-on-primary'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              {animating ? (
-                <Square className="w-3 h-3" aria-hidden="true" />
-              ) : (
-                <Play className="w-3 h-3" aria-hidden="true" />
-              )}
-              <span>{animating ? 'Stop' : 'Animate'}</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={settingsOpen}
-              onClick={() => setSettingsOpen((o) => !o)}
-              title="Pengaturan Graph ala Obsidian (Groups, Display, Forces)"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
-                settingsOpen
-                  ? 'bg-primary text-on-primary'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1 border border-outline rounded-md bg-surface-container-low p-0.5">
-            <button
-              type="button"
-              aria-label="Perkecil graph"
-              onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
-              className="p-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
-            >
-              <ZoomOut className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label="Reset zoom dan posisi"
-              onClick={() => {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-                setNodeOverrides({});
-              }}
-              className="px-2 py-1 rounded font-code text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer inline-flex items-center gap-1"
-            >
-              <Maximize2 className="w-3 h-3" aria-hidden="true" />
-              <span>{Math.round(zoom * 100)}%</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Perbesar graph"
-              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
-              className="p-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
-            >
-              <ZoomIn className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
-
+    <div className="w-full flex flex-col flex-1 min-h-0 h-full overflow-hidden">
       {/* Pure Full-Canvas Obsidian Graph */}
       <div className="flex-1 min-h-0 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden">
           <svg
@@ -710,7 +584,7 @@ export function GraphView({
           {settingsOpen && (
             <div
               aria-label="Pengaturan Obsidian Graph"
-              className="flow-scroll absolute top-3 right-3 w-72 max-h-[480px] overflow-y-auto rounded-lg bg-surface-container/95 backdrop-blur border border-outline-variant p-3 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.75)] flex flex-col gap-3 z-20 text-body-sm"
+              className="flow-scroll absolute top-16 right-3 w-72 max-h-[calc(100%-80px)] overflow-y-auto rounded-lg bg-surface-container/95 backdrop-blur border border-outline-variant p-3 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.75)] flex flex-col gap-3 z-20 text-body-sm"
             >
               <div className="flex items-center justify-between border-b border-outline pb-1.5">
                 <span className="font-title text-title-sm text-on-surface">
@@ -952,61 +826,240 @@ export function GraphView({
             </div>
           )}
 
-          {/* Legend */}
-          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 rounded-md bg-surface-container/90 backdrop-blur border border-outline px-3 py-1.5 font-label text-[11px] text-on-surface-variant">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8]" />
-              Halaman Wiki
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full border border-dashed border-[#94A3B8] bg-[#172036]" />
-              Wiki Baru ([[link]])
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-0.5 bg-[#38BDF8]" />
-              Tautan Wikilink
-            </span>
+          {/* Floating toolbar */}
+          <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-start gap-2 pointer-events-none">
+            <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-lg bg-surface-container/95 backdrop-blur border border-outline p-1.5 pl-3 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+              <span className="hidden sm:inline font-title text-title-sm text-on-surface" title={`${positionedNodes.length} node · ${graph.edges.length} tautan`}>
+                Graph <span className="font-code text-[11px] text-on-surface-variant">{positionedNodes.length}</span>
+              </span>
+              <div className="relative">
+                <label htmlFor="graph-search" className="sr-only-live">
+                  Cari node di graph
+                </label>
+                <Search
+                  className="w-3.5 h-3.5 text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="graph-search"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Sorot node..."
+                  className="w-48 h-8 rounded-md bg-surface border border-outline pl-8 pr-2.5 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 rounded-md bg-surface p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLayoutMode((m) => (m === 'force' ? 'radial' : 'force'));
+                    setNodeOverrides({});
+                  }}
+                  title="Ganti mode tata letak Graph (Force / Radial)"
+                  className="px-2 py-1 rounded font-label text-[11px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+                >
+                  {layoutMode === 'force' ? 'Force' : 'Radial'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={showLabels}
+                  onClick={() => setShowLabels((v) => !v)}
+                  title="Tampilkan/sembunyikan label teks node"
+                  className={`px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                    showLabels
+                      ? 'bg-primary/20 text-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Label
+                </button>
+                {focusedNodeId && (
+                  <button
+                    type="button"
+                    aria-pressed={localGraphOnly}
+                    onClick={() => setLocalGraphOnly((v) => !v)}
+                    title="Local Graph: hanya tampilkan node terpilih & tetangga terdekat"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                      localGraphOnly
+                        ? 'bg-primary text-on-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <Compass className="w-3 h-3" aria-hidden="true" />
+                    <span>Local</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAnimating((a) => !a)}
+                  title="Animate: putar simulasi pertumbuhan graph secara bertahap"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                    animating
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {animating ? (
+                    <Square className="w-3 h-3" aria-hidden="true" />
+                  ) : (
+                    <Play className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  <span>{animating ? 'Stop' : 'Animate'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={settingsOpen}
+                  onClick={() => setSettingsOpen((o) => !o)}
+                  title="Pengaturan Graph ala Obsidian (Groups, Display, Forces)"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded font-label text-[11px] cursor-pointer ${
+                    settingsOpen
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+            </div>
+            <div className="flex-1" />
+  <div className="pointer-events-auto hidden md:flex flex-wrap items-center gap-3 rounded-lg bg-surface-container/95 backdrop-blur border border-outline px-3 py-2 font-label text-[11px] text-on-surface-variant">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8]" />
+                Halaman Wiki
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full border border-dashed border-[#94A3B8] bg-[#172036]" />
+                Wiki Baru ([[link]])
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-0.5 bg-[#38BDF8]" />
+                Tautan Wikilink
+              </span>
+            </div>
           </div>
 
-          {/* Minimal Floating Node Action Pill (does not take layout space) */}
+          <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1 rounded-lg bg-surface-container/95 backdrop-blur border border-outline p-1 shadow-lg">
+            <button
+              type="button"
+              aria-label="Perkecil graph"
+              onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
+              className="p-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+            >
+              <ZoomOut className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Reset zoom dan posisi"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+                setNodeOverrides({});
+              }}
+              className="px-2 py-1 rounded font-code text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer inline-flex items-center gap-1"
+            >
+              <Maximize2 className="w-3 h-3" aria-hidden="true" />
+              <span>{Math.round(zoom * 100)}%</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Perbesar graph"
+              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+              className="p-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer"
+            >
+              <ZoomIn className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Node inspector */}
           {selectedNode && (
-            <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-md bg-surface-container/95 backdrop-blur border border-outline-variant px-3 py-1.5 shadow-lg max-w-[360px]">
-              <div className="min-w-0">
-                <p className="font-title text-[12px] text-on-surface truncate">
-                  {selectedNode.label}
-                </p>
-                <p className="font-code text-[10px] text-on-surface-variant">
-                  {selectedNode.degree} koneksi · klik ganda untuk buka
-                </p>
+            <section
+              aria-label="Detail node"
+              className={`absolute right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-xl bg-surface-container/95 backdrop-blur border border-outline-variant p-4 shadow-[0_12px_32px_rgba(0,0,0,0.45)] flex flex-col gap-3 ${
+                settingsOpen ? 'top-16 hidden lg:flex lg:right-[312px]' : 'top-16'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <span className="self-start px-2 py-0.5 rounded-full bg-surface-container-highest font-label text-[11px] text-on-surface">
+                  {selectedNode.kind === 'wiki'
+                    ? selectedNode.unresolved
+                      ? 'Belum ditulis'
+                      : 'Halaman wiki'
+                    : selectedNode.kind === 'skill'
+                      ? 'Skill'
+                      : selectedNode.kind === 'module'
+                        ? 'Modul'
+                        : 'Fitur'}
+                </span>
+                <div className="flex-1" />
+                <button
+                  type="button"
+                  aria-label="Tutup detail node"
+                  onClick={() => onSelectNodeId(null)}
+                  className="p-1 -m-1 rounded text-on-surface-variant hover:text-on-surface cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
               </div>
-              {selectedWiki ? (
+              <h2 className="font-headline text-[20px] leading-tight text-on-surface break-words">
+                {selectedNode.label}
+              </h2>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Terhubung ke {selectedNode.degree} node
+              </p>
+              {selectedNeighbors.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto flow-scroll">
+                  {selectedNeighbors.slice(0, 12).map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => onSelectNodeId(n.id)}
+                      className="px-2.5 py-1 rounded-full bg-surface-container-high border border-outline font-body text-[12px] text-on-surface hover:border-primary cursor-pointer max-w-full truncate"
+                    >
+                      {n.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                {selectedWiki ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenWikiSlug(selectedWiki.slug)}
+                    className="inline-flex items-center justify-center gap-1.5 h-10 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4" aria-hidden="true" />
+                    <span>Buka</span>
+                  </button>
+                ) : selectedNode.unresolved && onCreateWikiFromLink ? (
+                  <button
+                    type="button"
+                    onClick={() => onCreateWikiFromLink(selectedNode.label)}
+                    className="inline-flex items-center justify-center gap-1.5 h-10 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Buat Wiki</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
                 <button
                   type="button"
-                  onClick={() => onOpenWikiSlug(selectedWiki.slug)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer shrink-0"
+                  aria-pressed={localGraphOnly}
+                  onClick={() => setLocalGraphOnly((v) => !v)}
+                  className={`inline-flex items-center justify-center gap-1.5 h-10 rounded-md border font-label text-label-md cursor-pointer ${
+                    localGraphOnly
+                      ? 'bg-surface-container-highest border-primary text-on-surface'
+                      : 'border-outline-variant text-on-surface hover:border-primary/60'
+                  }`}
                 >
-                  <BookOpen className="w-3 h-3" aria-hidden="true" />
-                  <span>Buka</span>
+                  <Compass className="w-4 h-4" aria-hidden="true" />
+                  <span>{localGraphOnly ? 'Semua node' : 'Sorot tetangga'}</span>
                 </button>
-              ) : selectedNode.unresolved && onCreateWikiFromLink ? (
-                <button
-                  type="button"
-                  onClick={() => onCreateWikiFromLink(selectedNode.label)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3 h-3" aria-hidden="true" />
-                  <span>Buat Wiki</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                aria-label="Hapus pilihan node"
-                onClick={() => onSelectNodeId(null)}
-                className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
+              </div>
+            </section>
           )}
       </div>
     </div>
