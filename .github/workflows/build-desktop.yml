@@ -123,7 +123,28 @@ jobs:
           if [[ -z "${FLOWMINGO_GOOGLE_CLIENT_SECRET:-}" ]]; then
             echo "::warning::Repository secret FLOWMINGO_GOOGLE_CLIENT_SECRET is empty; Google Desktop OAuth token exchange may fail if your OAuth client expects a secret."
           fi
-          npm run tauri -- build --bundles ${{ matrix.bundles }} -- --locked
+          # macOS runners sometimes fail while ejecting the temporary DMG disk
+          # ("hdiutil: couldn't eject ... Resource busy"). The compile is cached after
+          # the first attempt, so retrying only repeats the bundling step.
+          max_attempts=1
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            max_attempts=3
+          fi
+          for attempt in $(seq 1 "$max_attempts"); do
+            if npm run tauri -- build --bundles ${{ matrix.bundles }} -- --locked; then
+              exit 0
+            fi
+            if (( attempt < max_attempts )); then
+              echo "::warning::Installer build failed (attempt $attempt/$max_attempts); cleaning up disk images and retrying."
+              for vol in /Volumes/dmg.*; do
+                hdiutil detach "$vol" -force || true
+              done
+              rm -rf src-tauri/target/release/bundle/dmg
+              sleep 20
+            fi
+          done
+          echo "::error::Installer build failed after $max_attempts attempt(s)."
+          exit 1
       - name: Stage installer
         shell: bash
         env:
