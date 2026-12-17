@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.24',
+    title: 'Bar Aksi Graph Ringkas, Nested Folder Skill Hub & Drag-and-Drop Urutan PostDove',
+    date: '2026-12-17',
+    summary:
+      'Menghilangkan popup besar yang menutupi Graph saat node diklik dan menggantinya dengan bar aksi ringkas di pojok kanan bawah, serta menghadirkan nested folder bertingkat dan drag-and-drop urutan ala PostDove di Skill Hub.',
+    items: [
+      {
+        category: 'improved',
+        text: 'Graph View: klik node kini memunculkan bar aksi tipis satu baris di pojok kanan bawah ([dot] Judul · jumlah koneksi | Buka / Buat Wiki | Local | ×) sehingga kanvas graph tetap lapang dan bebas halangan.',
+      },
+      {
+        category: 'new',
+        text: 'Nested Folder di Skill Hub: dukung struktur subfolder bertingkat (mis. UI/Design, Develop/Backend) dengan tombol buat subfolder langsung pada setiap folder.',
+      },
+      {
+        category: 'new',
+        text: 'Drag-and-Drop Halus ala PostDove di Skill Hub: seret skill untuk memindahkan folder atau mengubah urutannya (sebelum/sesudah), serta seret folder untuk mengatur urutan posisi, menyarangkan ke dalam folder lain, atau mengembalikan ke Root.',
+      },
+    ],
+  },
+  {
     version: '0.1.23',
     title: 'CRUD Lengkap di Semua Fitur (Folder Skill, Folder Wiki, Duplikat Wiki) & 8 Tool MCP Baru',
     date: '2026-12-17',

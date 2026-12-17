@@ -834,47 +834,204 @@ export default function App({
   };
 
   const handleCreateSkillCategory = (name: string) => {
-    const clean = name.trim();
+    const clean = name.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     if (!clean) return;
     setState((prev) => {
       const cur = prev.skillCategories ?? [];
       if (cur.includes(clean)) return prev;
       return { ...prev, skillCategories: [...cur, clean] };
     });
-    announce(`Kelompok skill "${clean}" dibuat`);
+    announce(`Folder skill "${clean}" dibuat`);
   };
 
   const handleRenameSkillCategory = (oldName: string, newName: string) => {
-    const cleanNew = newName.trim();
-    if (!cleanNew || cleanNew === oldName) return;
+    const cleanOld = oldName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const cleanNew = newName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanOld || !cleanNew || cleanNew === cleanOld) return;
+    const prefix = `${cleanOld}/`;
+    const mapPath = (p: string) =>
+      p === cleanOld
+        ? cleanNew
+        : p.startsWith(prefix)
+          ? `${cleanNew}${p.slice(cleanOld.length)}`
+          : p;
     setState((prev) => {
       const curCats = prev.skillCategories ?? [];
-      const nextCats = Array.from(
-        new Set(
-          curCats.includes(oldName)
-            ? curCats.map((c) => (c === oldName ? cleanNew : c))
-            : [...curCats, cleanNew],
-        ),
-      );
-      const nextSkills = prev.skills.map((s) =>
-        (s.category?.trim() || 'Umum') === oldName
-          ? { ...s, category: cleanNew, updatedAt: new Date().toISOString() }
-          : s,
-      );
+      const hadOld = curCats.some((c) => c === cleanOld || c.startsWith(prefix));
+      const mapped = curCats.map(mapPath);
+      const nextCats = Array.from(new Set(hadOld ? mapped : [...mapped, cleanNew]));
+      const nextSkills = prev.skills.map((s) => {
+        const curCat = s.category?.trim() || 'Umum';
+        if (curCat === cleanOld || curCat.startsWith(prefix)) {
+          return {
+            ...s,
+            category: mapPath(curCat),
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return s;
+      });
       return { ...prev, skillCategories: nextCats, skills: nextSkills };
     });
-    announce(`Kelompok skill "${oldName}" diubah menjadi "${cleanNew}"`);
+    announce(`Folder skill "${cleanOld}" diubah menjadi "${cleanNew}"`);
   };
 
   const handleDeleteSkillCategory = (name: string) => {
+    const clean = name.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean || clean === 'Umum') return;
+    const prefix = `${clean}/`;
     setState((prev) => ({
       ...prev,
-      skillCategories: (prev.skillCategories ?? []).filter((c) => c !== name),
-      skills: prev.skills.map((s) =>
-        s.category === name ? { ...s, category: 'Umum' } : s,
+      skillCategories: (prev.skillCategories ?? []).filter(
+        (c) => c !== clean && !c.startsWith(prefix),
       ),
+      skills: prev.skills.map((s) => {
+        const curCat = s.category?.trim() || 'Umum';
+        return curCat === clean || curCat.startsWith(prefix)
+          ? { ...s, category: 'Umum', updatedAt: new Date().toISOString() }
+          : s;
+      }),
     }));
-    announce(`Kelompok skill "${name}" dihapus`);
+    announce(`Folder skill "${clean}" dihapus`);
+  };
+
+  const handleMoveSkill = (
+    skillId: string,
+    targetCategory: string,
+    targetSkillId?: string,
+    position: 'before' | 'after' = 'before',
+  ) => {
+    const cleanCat =
+      targetCategory.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') ||
+      'Umum';
+    setState((prev) => {
+      const moving = prev.skills.find((s) => s.id === skillId);
+      if (!moving) return prev;
+      const updated = {
+        ...moving,
+        category: cleanCat,
+        updatedAt: new Date().toISOString(),
+      };
+      const without = prev.skills.filter((s) => s.id !== skillId);
+      let nextSkills;
+      if (targetSkillId) {
+        const idx = without.findIndex((s) => s.id === targetSkillId);
+        if (idx >= 0) {
+          const insertAt = position === 'after' ? idx + 1 : idx;
+          nextSkills = [
+            ...without.slice(0, insertAt),
+            updated,
+            ...without.slice(insertAt),
+          ];
+        } else {
+          nextSkills = [...without, updated];
+        }
+      } else {
+        nextSkills = [updated, ...without];
+      }
+      const nextCats =
+        cleanCat !== 'Umum' && !(prev.skillCategories ?? []).includes(cleanCat)
+          ? [...(prev.skillCategories ?? []), cleanCat]
+          : (prev.skillCategories ?? []);
+      return { ...prev, skills: nextSkills, skillCategories: nextCats };
+    });
+    announce(`Skill dipindahkan ke folder "${cleanCat}"`);
+  };
+
+  const handleReorderSkillCategory = (
+    sourceFolder: string,
+    targetFolder: string | null,
+    position: 'before' | 'after' | 'inside',
+  ) => {
+    const cleanSrc = sourceFolder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanSrc || cleanSrc === 'Umum') return;
+
+    const leafName = cleanSrc.split('/').pop() || cleanSrc;
+
+    // Drop to root (top-level)
+    if (targetFolder === null) {
+      if (leafName !== cleanSrc) {
+        handleRenameSkillCategory(cleanSrc, leafName);
+        return;
+      }
+      setState((prev) => {
+        const all = Array.from(
+          new Set([
+            ...(prev.skillCategories ?? []),
+            ...prev.skills.map((s) => s.category?.trim()).filter((c): c is string => Boolean(c)),
+          ]),
+        );
+        const without = all.filter((c) => c !== cleanSrc);
+        return { ...prev, skillCategories: [...without, cleanSrc] };
+      });
+      return;
+    }
+
+    const cleanTarget = targetFolder.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (
+      !cleanTarget ||
+      cleanSrc === cleanTarget ||
+      cleanTarget.startsWith(`${cleanSrc}/`)
+    ) {
+      return;
+    }
+
+    if (position === 'inside') {
+      const nextPath = `${cleanTarget}/${leafName}`;
+      if (nextPath !== cleanSrc) {
+        handleRenameSkillCategory(cleanSrc, nextPath);
+      }
+      return;
+    }
+
+    // Reorder before/after targetFolder (and adopt targetFolder's parent if different)
+    const targetParent = cleanTarget.includes('/')
+      ? cleanTarget.slice(0, cleanTarget.lastIndexOf('/'))
+      : '';
+    const nextPath = targetParent ? `${targetParent}/${leafName}` : leafName;
+    const prefix = `${cleanSrc}/`;
+    const mapPath = (p: string) =>
+      p === cleanSrc
+        ? nextPath
+        : p.startsWith(prefix)
+          ? `${nextPath}${p.slice(cleanSrc.length)}`
+          : p;
+
+    setState((prev) => {
+      const all = Array.from(
+        new Set([
+          ...(prev.skillCategories ?? []),
+          ...prev.skills.map((s) => s.category?.trim()).filter((c): c is string => Boolean(c)),
+        ]),
+      );
+      const renamedAll = all.map(mapPath);
+      const uniqueAll = Array.from(new Set(renamedAll));
+      const without = uniqueAll.filter((c) => c !== nextPath);
+      const idx = without.indexOf(cleanTarget);
+      const insertAt =
+        idx >= 0 ? (position === 'after' ? idx + 1 : idx) : without.length;
+      const nextCats = [
+        ...without.slice(0, insertAt),
+        nextPath,
+        ...without.slice(insertAt),
+      ];
+      const nextSkills =
+        nextPath === cleanSrc
+          ? prev.skills
+          : prev.skills.map((s) => {
+              const curCat = s.category?.trim() || 'Umum';
+              if (curCat === cleanSrc || curCat.startsWith(prefix)) {
+                return {
+                  ...s,
+                  category: mapPath(curCat),
+                  updatedAt: new Date().toISOString(),
+                };
+              }
+              return s;
+            });
+      return { ...prev, skillCategories: nextCats, skills: nextSkills };
+    });
+    announce(`Urutan folder "${leafName}" diperbarui`);
   };
 
   const handleDeleteSkill = (id: string) => {
@@ -1361,6 +1518,8 @@ export default function App({
             onCreateCategory={handleCreateSkillCategory}
             onRenameCategory={handleRenameSkillCategory}
             onDeleteCategory={handleDeleteSkillCategory}
+            onMoveSkill={handleMoveSkill}
+            onReorderCategory={handleReorderSkillCategory}
             onDeleteSkill={handleDeleteSkill}
             onAnnounce={announce}
           />

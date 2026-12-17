@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
@@ -11,6 +12,7 @@ import {
   FolderOpen,
   FolderOutput,
   FolderPlus,
+  GripVertical,
   PanelLeft,
   Pencil,
   Plus,
@@ -49,8 +51,82 @@ interface SkillsViewProps {
   onCreateCategory?: (name: string) => void;
   onRenameCategory?: (oldName: string, newName: string) => void;
   onDeleteCategory?: (name: string) => void;
+  onMoveSkill?: (
+    skillId: string,
+    targetCategory: string,
+    targetSkillId?: string,
+    position?: 'before' | 'after',
+  ) => void;
+  onReorderCategory?: (
+    sourceFolder: string,
+    targetFolder: string | null,
+    position: 'before' | 'after' | 'inside',
+  ) => void;
   onDeleteSkill: (id: string) => void;
   onAnnounce: (msg: string) => void;
+}
+
+interface SkillFolderNode {
+  path: string;
+  name: string;
+  depth: number;
+  children: SkillFolderNode[];
+  directSkills: SkillItem[];
+  totalCount: number;
+}
+
+function buildSkillFolderTree(
+  orderedPaths: string[],
+  skillsByPath: Map<string, SkillItem[]>,
+): SkillFolderNode[] {
+  const nodeMap = new Map<string, SkillFolderNode>();
+  const roots: SkillFolderNode[] = [];
+
+  const ensureNode = (fullPath: string): SkillFolderNode => {
+    const clean = fullPath.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'Umum';
+    const existing = nodeMap.get(clean);
+    if (existing) return existing;
+
+    const parts = clean.split('/').filter(Boolean);
+    const name = parts[parts.length - 1] || clean;
+    const depth = Math.max(0, parts.length - 1);
+    const node: SkillFolderNode = {
+      path: clean,
+      name,
+      depth,
+      children: [],
+      directSkills: skillsByPath.get(clean) ?? [],
+      totalCount: 0,
+    };
+    nodeMap.set(clean, node);
+
+    if (parts.length > 1) {
+      const parentPath = parts.slice(0, -1).join('/');
+      const parent = ensureNode(parentPath);
+      if (!parent.children.some((c) => c.path === clean)) {
+        parent.children.push(node);
+      }
+    } else {
+      roots.push(node);
+    }
+    return node;
+  };
+
+  for (const p of orderedPaths) {
+    ensureNode(p);
+  }
+  for (const p of skillsByPath.keys()) {
+    ensureNode(p);
+  }
+
+  const computeTotal = (n: SkillFolderNode): number => {
+    let sum = n.directSkills.length;
+    for (const c of n.children) sum += computeTotal(c);
+    n.totalCount = sum;
+    return sum;
+  };
+  for (const r of roots) computeTotal(r);
+  return roots;
 }
 
 export function SkillsView({
@@ -61,6 +137,8 @@ export function SkillsView({
   onCreateCategory,
   onRenameCategory,
   onDeleteCategory,
+  onMoveSkill,
+  onReorderCategory,
   onDeleteSkill,
   onAnnounce,
 }: SkillsViewProps) {
@@ -73,6 +151,7 @@ export function SkillsView({
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState('Develop');
   const [showNewGroup, setShowNewGroup] = useState(false);
+  const [newGroupParent, setNewGroupParent] = useState<string>('');
   const [newGroupName, setNewGroupName] = useState('');
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [renameGroupDraft, setRenameGroupDraft] = useState('');
@@ -82,14 +161,198 @@ export function SkillsView({
   const [showRawPreview, setShowRawPreview] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
+  type SkillDragItem =
+    | { kind: 'skill'; id: string; label: string }
+    | { kind: 'folder'; folder: string; label: string };
+  type SkillDropTarget =
+    | { kind: 'root' }
+    | { kind: 'folder'; folder: string; position: 'before' | 'after' | 'inside' }
+    | { kind: 'skill'; id: string; folder: string; position: 'before' | 'after' };
+
+  const [draggingItem, setDraggingItem] = useState<SkillDragItem | null>(null);
+  const [dropTarget, setDropTarget] = useState<SkillDropTarget | null>(null);
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const gestureRef = useRef<{
+    item: SkillDragItem;
+    pointer: number;
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    active: boolean;
+    frame: number;
+  } | null>(null);
+
   const allGroups = useMemo(() => {
-    const set = new Set<string>([...DEFAULT_SKILL_GROUPS, ...skillCategories]);
+    const set = new Set<string>([...skillCategories, ...DEFAULT_SKILL_GROUPS]);
     for (const s of skills) {
       const cat = s.category?.trim();
       if (cat) set.add(cat);
     }
     return [...set];
   }, [skillCategories, skills]);
+
+  function targetAt(x: number, y: number, item: SkillDragItem): SkillDropTarget | null {
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !treeRef.current?.contains(hit)) return null;
+    if (hit.closest('[data-skill-root-drop]')) return { kind: 'root' };
+
+    const skillRow = hit.closest<HTMLElement>('[data-skill-item-drop]');
+    if (skillRow && item.kind === 'skill') {
+      const id = skillRow.dataset.skillItemDrop;
+      const folder = skillRow.dataset.skillItemFolder ?? 'Umum';
+      if (id && id !== item.id) {
+        const bounds = skillRow.getBoundingClientRect();
+        const offset = (y - bounds.top) / Math.max(1, bounds.height);
+        return {
+          kind: 'skill',
+          id,
+          folder,
+          position: offset < 0.5 ? 'before' : 'after',
+        };
+      }
+    }
+
+    const folderRow = hit.closest<HTMLElement>('[data-skill-folder-drop]');
+    const folder = folderRow?.dataset.skillFolderDrop;
+    if (folderRow && folder) {
+      if (
+        item.kind === 'folder' &&
+        (item.folder === folder || folder.startsWith(`${item.folder}/`))
+      ) {
+        return null;
+      }
+      if (item.kind === 'skill') {
+        return { kind: 'folder', folder, position: 'inside' };
+      }
+      const bounds = folderRow.getBoundingClientRect();
+      const offset = (y - bounds.top) / Math.max(1, bounds.height);
+      if (folder === 'Umum') {
+        return { kind: 'folder', folder, position: offset < 0.5 ? 'before' : 'after' };
+      }
+      return {
+        kind: 'folder',
+        folder,
+        position: offset < 0.28 ? 'before' : offset > 0.72 ? 'after' : 'inside',
+      };
+    }
+    return null;
+  }
+
+  function sameTarget(a: SkillDropTarget | null, b: SkillDropTarget | null): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.kind !== b.kind) return false;
+    if (a.kind === 'root') return true;
+    if (a.kind === 'folder' && b.kind === 'folder') {
+      return a.folder === b.folder && a.position === b.position;
+    }
+    if (a.kind === 'skill' && b.kind === 'skill') {
+      return a.id === b.id && a.position === b.position && a.folder === b.folder;
+    }
+    return false;
+  }
+
+  function drawDrag() {
+    const drag = gestureRef.current;
+    const list = treeRef.current;
+    if (!drag?.active || !list) return;
+    const bounds = list.getBoundingClientRect();
+    if (
+      drag.x >= bounds.left &&
+      drag.x <= bounds.right &&
+      drag.y >= bounds.top &&
+      drag.y <= bounds.bottom
+    ) {
+      const zone = Math.min(42, bounds.height / 3);
+      const edge =
+        Math.max(0, zone - (bounds.bottom - drag.y)) -
+        Math.max(0, zone - (drag.y - bounds.top));
+      if (edge) list.scrollTop += edge / 4;
+    }
+    if (previewRef.current) {
+      previewRef.current.style.transform = `translate3d(${drag.x - drag.offsetX}px, ${drag.y - drag.offsetY}px, 0)`;
+      previewRef.current.style.visibility = 'visible';
+    }
+    const target = targetAt(drag.x, drag.y, drag.item);
+    setDropTarget((cur) => (sameTarget(cur, target) ? cur : target));
+    drag.frame = requestAnimationFrame(drawDrag);
+  }
+
+  function cancelDrag() {
+    if (gestureRef.current) cancelAnimationFrame(gestureRef.current.frame);
+    gestureRef.current = null;
+    setDraggingItem(null);
+    setDropTarget(null);
+  }
+
+  useEffect(() => {
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && gestureRef.current?.active) {
+        e.preventDefault();
+        cancelDrag();
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    window.addEventListener('blur', cancelDrag);
+    return () => {
+      window.removeEventListener('keydown', onEscape, true);
+      window.removeEventListener('blur', cancelDrag);
+      if (gestureRef.current) cancelAnimationFrame(gestureRef.current.frame);
+    };
+  }, []);
+
+  function handleTreePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = gestureRef.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    if (drag.active || Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) {
+      return;
+    }
+    drag.active = true;
+    suppressClickRef.current = true;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore synthetic event errors
+    }
+    setDraggingItem(drag.item);
+    drag.frame = requestAnimationFrame(drawDrag);
+  }
+
+  function handleTreePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = gestureRef.current;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const target = drag.active ? targetAt(event.clientX, event.clientY, drag.item) : null;
+    const item = drag.item;
+    cancelDrag();
+    if (!target) return;
+
+    if (item.kind === 'skill') {
+      if (target.kind === 'root') {
+        onMoveSkill?.(item.id, 'Umum');
+      } else if (target.kind === 'folder') {
+        onMoveSkill?.(item.id, target.folder);
+        setCollapsedGroups((p) => ({ ...p, [target.folder]: false }));
+      } else if (target.kind === 'skill') {
+        onMoveSkill?.(item.id, target.folder, target.id, target.position);
+      }
+    } else if (item.kind === 'folder') {
+      if (target.kind === 'root') {
+        onReorderCategory?.(item.folder, null, 'after');
+      } else if (target.kind === 'folder') {
+        onReorderCategory?.(item.folder, target.folder, target.position);
+        if (target.position === 'inside') {
+          setCollapsedGroups((p) => ({ ...p, [target.folder]: false }));
+        }
+      }
+    }
+  }
 
   const currentId =
     selectedId && skills.some((s) => s.id === selectedId)
@@ -101,7 +364,11 @@ export function SkillsView({
     const q = search.trim().toLowerCase();
     return skills.filter((s) => {
       const cat = s.category?.trim() || 'Umum';
-      if (activeGroupFilter !== 'semua' && cat !== activeGroupFilter) {
+      if (
+        activeGroupFilter !== 'semua' &&
+        cat !== activeGroupFilter &&
+        !cat.startsWith(`${activeGroupFilter}/`)
+      ) {
         return false;
       }
       if (!q) return true;
@@ -115,30 +382,27 @@ export function SkillsView({
     });
   }, [skills, search, activeGroupFilter]);
 
-  const groupedSkills = useMemo(() => {
-    const map = new Map<string, SkillItem[]>();
-    const hasSearch = search.trim().length > 0;
-    if (!hasSearch) {
-      const visibleGroups =
-        activeGroupFilter === 'semua'
-          ? allGroups
-          : allGroups.filter((g) => g === activeGroupFilter);
-      for (const grp of visibleGroups) {
-        map.set(grp, []);
-      }
-    }
+  const folderTree = useMemo(() => {
+    const skillsByPath = new Map<string, SkillItem[]>();
     for (const sk of filtered) {
       const cat = sk.category?.trim() || 'Umum';
-      const list = map.get(cat) ?? [];
+      const list = skillsByPath.get(cat) ?? [];
       list.push(sk);
-      map.set(cat, list);
+      skillsByPath.set(cat, list);
     }
-    return [...map.entries()].filter(
-      ([grp, items]) =>
-        items.length > 0 ||
-        skillCategories.includes(grp) ||
-        activeGroupFilter === grp,
-    );
+    const hasSearch = search.trim().length > 0;
+    const orderedPaths = hasSearch
+      ? [...skillsByPath.keys()]
+      : allGroups.filter(
+          (grp) =>
+            (activeGroupFilter === 'semua' ||
+              grp === activeGroupFilter ||
+              grp.startsWith(`${activeGroupFilter}/`)) &&
+            ((skillsByPath.get(grp)?.length ?? 0) > 0 ||
+              skillCategories.includes(grp) ||
+              activeGroupFilter === grp),
+        );
+    return buildSkillFolderTree(orderedPaths, skillsByPath);
   }, [filtered, allGroups, skillCategories, activeGroupFilter, search]);
 
   const rawSkillMd = useMemo(
@@ -256,30 +520,51 @@ export function SkillsView({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const clean = newGroupName.trim();
-              if (!clean) return;
-              onCreateCategory?.(clean);
-              setNewCategory(clean);
-              setActiveGroupFilter(clean);
+              const cleanLeaf = newGroupName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+              if (!cleanLeaf) return;
+              const fullPath = newGroupParent ? `${newGroupParent}/${cleanLeaf}` : cleanLeaf;
+              onCreateCategory?.(fullPath);
+              setNewCategory(fullPath);
+              setCollapsedGroups((p) => ({ ...p, [newGroupParent]: false, [fullPath]: false }));
               setNewGroupName('');
+              setNewGroupParent('');
               setShowNewGroup(false);
             }}
-            className="flex gap-1.5"
+            className="flex flex-col gap-1"
           >
-            <input
-              type="text"
-              value={newGroupName}
-              onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="Nama grup (mis. UI, Backend, AI)..."
-              className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-primary/50 px-2.5 py-1 font-body text-body-sm text-on-surface"
-            />
-            <button
-              type="submit"
-              disabled={!newGroupName.trim()}
-              className="px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm cursor-pointer disabled:opacity-50"
-            >
-              Buat
-            </button>
+            {newGroupParent && (
+              <div className="flex items-center justify-between text-[11px] text-primary px-1">
+                <span className="truncate">Subfolder di: /{newGroupParent}</span>
+                <button
+                  type="button"
+                  onClick={() => setNewGroupParent('')}
+                  className="text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0"
+                >
+                  Root
+                </button>
+              </div>
+            )}
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder={
+                  newGroupParent
+                    ? `Nama subfolder di /${newGroupParent}...`
+                    : 'Nama folder (mis. UI atau UI/Design)...'
+                }
+                autoFocus
+                className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-primary/50 px-2.5 py-1 font-body text-body-sm text-on-surface"
+              />
+              <button
+                type="submit"
+                disabled={!newGroupName.trim()}
+                className="px-2.5 py-1 rounded bg-primary text-on-primary font-label text-label-sm cursor-pointer disabled:opacity-50"
+              >
+                Buat
+              </button>
+            </div>
           </form>
         )}
 
@@ -362,177 +647,366 @@ export function SkillsView({
           />
         </div>
 
-        <ul className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1.5 pr-1">
-          {groupedSkills.map(([groupName, groupItems]) => {
-            const isCollapsed = Boolean(collapsedGroups[groupName]);
-            const isRenaming = renamingGroup === groupName;
-            const canEditGroup = groupName !== 'Umum';
-            const canDeleteGroup = Boolean(onDeleteCategory && groupName !== 'Umum');
-            return (
-              <li key={groupName} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-surface-container-low group">
-                  {isRenaming ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const next = renameGroupDraft.trim();
-                        if (next && next !== groupName) {
-                          onRenameCategory?.(groupName, next);
-                          if (activeGroupFilter === groupName) {
-                            setActiveGroupFilter(next);
-                          }
-                          if (newCategory === groupName) {
-                            setNewCategory(next);
-                          }
-                        }
-                        setRenamingGroup(null);
-                      }}
-                      className="flex-1 flex items-center gap-1 min-w-0"
-                    >
-                      <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
-                      <input
-                        type="text"
-                        value={renameGroupDraft}
-                        onChange={(e) => setRenameGroupDraft(e.target.value)}
-                        aria-label={`Ubah nama grup ${groupName}`}
-                        autoFocus
-                        className="flex-1 min-w-0 rounded bg-surface-container-low border border-primary px-1.5 py-0.5 text-[12px] text-on-surface"
+        {/* Nested Skill Folder Tree with PostDove-grade Pointer Drag & Drop */}
+        <div
+          ref={treeRef}
+          onPointerDownCapture={() => {
+            suppressClickRef.current = false;
+          }}
+          onPointerMove={handleTreePointerMove}
+          onPointerUp={handleTreePointerUp}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={(e) => {
+            if (e.target === e.currentTarget) cancelDrag();
+          }}
+          onClickCapture={(e) => {
+            if (!suppressClickRef.current || e.detail === 0) return;
+            suppressClickRef.current = false;
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1 select-none"
+        >
+          {(() => {
+            const renderFolderNode = (node: SkillFolderNode) => {
+              const groupName = node.path;
+              const isCollapsed = Boolean(collapsedGroups[groupName]);
+              const isRenaming = renamingGroup === groupName;
+              const canEditGroup = groupName !== 'Umum';
+              const canDeleteGroup = Boolean(onDeleteCategory && groupName !== 'Umum');
+              const folderPos =
+                dropTarget?.kind === 'folder' && dropTarget.folder === groupName
+                  ? dropTarget.position
+                  : undefined;
+              const isDraggingFolder =
+                draggingItem?.kind === 'folder' && draggingItem.folder === groupName;
+
+              return (
+                <div
+                  key={groupName}
+                  className={`flex flex-col gap-0.5 ${isDraggingFolder ? 'opacity-40' : ''}`}
+                >
+                  <div
+                    data-skill-folder-drop={groupName}
+                    onPointerDown={(e) => {
+                      if (
+                        isRenaming ||
+                        !canEditGroup ||
+                        !onReorderCategory ||
+                        !e.isPrimary ||
+                        e.button !== 0
+                      ) {
+                        return;
+                      }
+                      if ((e.target as Element).closest('button:not([data-folder-grip])')) {
+                        return;
+                      }
+                      const bounds = e.currentTarget.getBoundingClientRect();
+                      gestureRef.current = {
+                        item: { kind: 'folder', folder: groupName, label: node.name },
+                        pointer: e.pointerId,
+                        x: e.clientX,
+                        y: e.clientY,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        offsetX: e.clientX - bounds.left,
+                        offsetY: e.clientY - bounds.top,
+                        width: bounds.width,
+                        active: false,
+                        frame: 0,
+                      };
+                    }}
+                    style={{ paddingLeft: 4 + Math.min(node.depth, 5) * 12 }}
+                    className={`relative flex items-center gap-1 pr-1.5 py-1 rounded group transition-colors ${
+                      folderPos === 'inside'
+                        ? 'bg-primary/15 outline outline-1 -outline-offset-1 outline-primary'
+                        : 'hover:bg-surface-container-low'
+                    }`}
+                  >
+                    {(folderPos === 'before' || folderPos === 'after') && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute left-1.5 right-1.5 h-0.5 bg-primary rounded-full z-10 ${
+                          folderPos === 'before' ? 'top-0' : 'bottom-0'
+                        }`}
                       />
-                      <button
-                        type="submit"
-                        aria-label="Simpan nama grup"
-                        className="p-0.5 text-success cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRenamingGroup(null)}
-                        aria-label="Batal ubah nama grup"
-                        className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCollapsedGroups((p) => ({
-                            ...p,
-                            [groupName]: !p[groupName],
-                          }))
-                        }
-                        className="flex flex-1 items-center gap-1.5 text-left cursor-pointer min-w-0"
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                        )}
-                        {isCollapsed ? (
-                          <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
-                        ) : (
-                          <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
-                        )}
-                        <span className="font-title text-[12px] text-on-surface truncate">
-                          {groupName}
-                        </span>
-                        <span className="font-code text-[10px] text-on-surface-variant">
-                          ({groupItems.length})
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        title={`Tambah skill di grup ${groupName}`}
-                        aria-label={`Tambah skill di grup ${groupName}`}
-                        onClick={() => {
-                          setNewCategory(groupName);
-                          setCollapsedGroups((p) => ({ ...p, [groupName]: false }));
-                          document.getElementById('new-skill-name')?.focus();
+                    )}
+                    {isRenaming ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const next = renameGroupDraft.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+                          if (next && next !== groupName) {
+                            onRenameCategory?.(groupName, next);
+                            if (activeGroupFilter === groupName) setActiveGroupFilter(next);
+                            if (newCategory === groupName) setNewCategory(next);
+                          }
+                          setRenamingGroup(null);
                         }}
-                        className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
+                        className="flex-1 flex items-center gap-1 min-w-0"
                       >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      {onRenameCategory && canEditGroup && (
+                        <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <input
+                          type="text"
+                          value={renameGroupDraft}
+                          onChange={(e) => setRenameGroupDraft(e.target.value)}
+                          aria-label={`Ubah nama grup ${groupName}`}
+                          autoFocus
+                          className="flex-1 min-w-0 rounded bg-surface-container-low border border-primary px-1.5 py-0.5 text-[12px] text-on-surface"
+                        />
+                        <button
+                          type="submit"
+                          aria-label="Simpan nama grup"
+                          className="p-0.5 text-success cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
-                          title={`Ubah nama grup ${groupName}`}
-                          aria-label={`Ubah nama grup ${groupName}`}
-                          onClick={() => {
-                            setRenamingGroup(groupName);
-                            setRenameGroupDraft(groupName);
-                          }}
+                          onClick={() => setRenamingGroup(null)}
+                          aria-label="Batal ubah nama grup"
                           className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
-                      )}
-                      {canDeleteGroup && (
+                      </form>
+                    ) : (
+                      <>
+                        {canEditGroup && (
+                          <GripVertical
+                            className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0 cursor-grab active:cursor-grabbing"
+                            aria-hidden="true"
+                          />
+                        )}
                         <button
                           type="button"
-                          title={`Hapus grup ${groupName} (skill dipindah ke Umum)`}
-                          onClick={() => {
-                            onDeleteCategory?.(groupName);
-                            if (activeGroupFilter === groupName) {
-                              setActiveGroupFilter('semua');
-                            }
-                          }}
-                          aria-label={`Hapus grup ${groupName}`}
-                          className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                          data-folder-grip={canEditGroup || undefined}
+                          onClick={() =>
+                            setCollapsedGroups((p) => ({
+                              ...p,
+                              [groupName]: !p[groupName],
+                            }))
+                          }
+                          title={
+                            canEditGroup
+                              ? `${groupName} (${node.totalCount} skill) — seret untuk mengurutkan atau memindahkan ke folder lain`
+                              : `${groupName} (${node.totalCount} skill)`
+                          }
+                          className={`flex flex-1 items-center gap-1.5 text-left min-w-0 touch-none ${
+                            canEditGroup ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                          }`}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          {isCollapsed ? (
+                            <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+                          )}
+                          {isCollapsed ? (
+                            <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
+                          ) : (
+                            <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
+                          )}
+                          <span className="font-title text-[12px] text-on-surface truncate">
+                            {node.name}
+                          </span>
+                          <span className="font-code text-[10px] text-on-surface-variant">
+                            ({node.totalCount})
+                          </span>
                         </button>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {!isCollapsed && (
-                  <ul className="ml-3 pl-2 border-l border-outline flex flex-col gap-0.5">
-                    {groupItems.map((sk) => {
-                      const active = sk.id === currentId;
-                      return (
-                        <li key={sk.id}>
+                        <button
+                          type="button"
+                          title={`Tambah skill di ${groupName}`}
+                          aria-label={`Tambah skill di grup ${groupName}`}
+                          onClick={() => {
+                            setNewCategory(groupName);
+                            setCollapsedGroups((p) => ({ ...p, [groupName]: false }));
+                            document.getElementById('new-skill-name')?.focus();
+                          }}
+                          className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        {onCreateCategory && canEditGroup && (
                           <button
                             type="button"
+                            title={`Buat subfolder di dalam ${groupName}`}
+                            aria-label={`Buat subfolder di dalam ${groupName}`}
                             onClick={() => {
-                              setSelectedId(sk.id);
-                              setExportNote('');
+                              setNewGroupParent(groupName);
+                              setShowNewGroup(true);
                             }}
-                            className={`w-full text-left rounded-md px-2.5 py-1.5 border transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                                : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                            }`}
+                            className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
                           >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="font-code text-label-sm truncate">
-                                {sk.name}
-                              </span>
-                              {sk.source === 'mcp' ? (
-                                <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
-                              ) : (
-                                <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
-                              )}
-                            </div>
-                            {sk.linkedModules.length > 0 && (
-                              <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5">
-                                Modul: {sk.linkedModules.join(', ')}
-                              </p>
-                            )}
+                            <FolderPlus className="w-3 h-3" />
                           </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                        )}
+                        {onRenameCategory && canEditGroup && (
+                          <button
+                            type="button"
+                            title={`Ubah nama folder ${groupName}`}
+                            aria-label={`Ubah nama grup ${groupName}`}
+                            onClick={() => {
+                              setRenamingGroup(groupName);
+                              setRenameGroupDraft(groupName);
+                            }}
+                            className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                        {canDeleteGroup && (
+                          <button
+                            type="button"
+                            title={`Hapus folder ${groupName} (skill dipindah ke Umum)`}
+                            onClick={() => {
+                              onDeleteCategory?.(groupName);
+                              if (activeGroupFilter === groupName) {
+                                setActiveGroupFilter('semua');
+                              }
+                            }}
+                            aria-label={`Hapus grup ${groupName}`}
+                            className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {!isCollapsed && (
+                    <div className="flex flex-col gap-0.5">
+                      {node.children.map((child) => renderFolderNode(child))}
+                      {node.directSkills.length > 0 && (
+                        <div
+                          style={{ marginLeft: 12 + Math.min(node.depth, 5) * 12 }}
+                          className="pl-2 border-l border-outline flex flex-col gap-0.5"
+                        >
+                          {node.directSkills.map((sk) => {
+                            const active = sk.id === currentId;
+                            const skillPos =
+                              dropTarget?.kind === 'skill' && dropTarget.id === sk.id
+                                ? dropTarget.position
+                                : undefined;
+                            const isDraggingSkill =
+                              draggingItem?.kind === 'skill' && draggingItem.id === sk.id;
+                            return (
+                              <div
+                                key={sk.id}
+                                data-skill-item-drop={sk.id}
+                                data-skill-item-folder={groupName}
+                                onPointerDown={(e) => {
+                                  if (!onMoveSkill || !e.isPrimary || e.button !== 0) return;
+                                  const bounds = e.currentTarget.getBoundingClientRect();
+                                  gestureRef.current = {
+                                    item: { kind: 'skill', id: sk.id, label: sk.name },
+                                    pointer: e.pointerId,
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    startX: e.clientX,
+                                    startY: e.clientY,
+                                    offsetX: e.clientX - bounds.left,
+                                    offsetY: e.clientY - bounds.top,
+                                    width: bounds.width,
+                                    active: false,
+                                    frame: 0,
+                                  };
+                                }}
+                                className={`relative ${isDraggingSkill ? 'opacity-40' : ''}`}
+                              >
+                                {(skillPos === 'before' || skillPos === 'after') && (
+                                  <span
+                                    aria-hidden="true"
+                                    className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
+                                      skillPos === 'before' ? 'top-0' : 'bottom-0'
+                                    }`}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedId(sk.id);
+                                    setExportNote('');
+                                  }}
+                                  className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-grab active:cursor-grabbing touch-none group ${
+                                    active
+                                      ? 'bg-surface-container-high border-primary/70 text-on-surface'
+                                      : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="flex items-center gap-1 min-w-0">
+                                      <GripVertical
+                                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="font-code text-label-sm truncate">
+                                        {sk.name}
+                                      </span>
+                                    </span>
+                                    {sk.source === 'mcp' ? (
+                                      <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
+                                    )}
+                                  </div>
+                                  {sk.linkedModules.length > 0 && (
+                                    <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
+                                      Modul: {sk.linkedModules.join(', ')}
+                                    </p>
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            };
+
+            return folderTree.map((rootNode) => renderFolderNode(rootNode));
+          })()}
+
+          {/* Sticky Root Dropzone & Portal Floating Ghost (PostDove-style) */}
+          {draggingItem && (
+            <>
+              <div
+                data-skill-root-drop="true"
+                className={`sticky bottom-0 mt-1 rounded-md border border-dashed bg-surface-container px-3 py-2 text-center font-label text-[11px] transition-colors ${
+                  dropTarget?.kind === 'root'
+                    ? 'border-primary bg-primary/15 text-primary'
+                    : 'border-outline-variant text-on-surface-variant'
+                }`}
+              >
+                {draggingItem.kind === 'folder'
+                  ? 'Lepas di sini untuk memindahkan folder ke level atas (Root)'
+                  : 'Lepas di sini untuk memindahkan skill ke Umum'}
+              </div>
+              {createPortal(
+                <div
+                  ref={previewRef}
+                  aria-hidden="true"
+                  style={{
+                    width: Math.max(150, gestureRef.current?.width ?? 220),
+                    visibility: 'hidden',
+                  }}
+                  className="pointer-events-none fixed left-0 top-0 z-[100] flex h-8 items-center gap-2 rounded-md border border-primary bg-surface-container-high px-2.5 text-[12px] font-medium text-on-surface shadow-[0_14px_32px_-6px_rgba(0,0,0,0.65)] will-change-transform"
+                >
+                  {draggingItem.kind === 'folder' ? (
+                    <Folder className="w-3.5 h-3.5 shrink-0 text-primary" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 shrink-0 text-primary" />
+                  )}
+                  <span className="truncate">{draggingItem.label}</span>
+                </div>,
+                document.body,
+              )}
+            </>
+          )}
+        </div>
       </aside>
       )}
 

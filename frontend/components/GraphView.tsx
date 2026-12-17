@@ -283,18 +283,6 @@ export function GraphView({
       ? wikis.find((w) => w.slug === selectedNode.rawId) ?? null
       : null;
 
-  const selectedNeighbors = useMemo(() => {
-    if (!selectedNode) return [] as GraphNode[];
-    const ids = new Set<string>();
-    for (const e of graph.edges) {
-      if (e.source === selectedNode.id) ids.add(e.target);
-      if (e.target === selectedNode.id) ids.add(e.source);
-    }
-    return [...ids]
-      .map((id) => nodeMap.get(id))
-      .filter((n): n is GraphNode => Boolean(n));
-  }, [selectedNode, graph.edges, nodeMap]);
-
   const needle = searchQuery.trim().toLowerCase();
 
   function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
@@ -973,93 +961,74 @@ export function GraphView({
             </button>
           </div>
 
-          {/* Node inspector */}
+          {/* Non-intrusive Compact Bottom-Right Selected Node Bar */}
           {selectedNode && (
-            <section
-              aria-label="Detail node"
-              className={`absolute right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-xl bg-surface-container/95 backdrop-blur border border-outline-variant p-4 shadow-[0_12px_32px_rgba(0,0,0,0.45)] flex flex-col gap-3 ${
-                settingsOpen ? 'top-16 hidden lg:flex lg:right-[312px]' : 'top-16'
-              }`}
+            <div
+              role="region"
+              aria-label="Aksi node terpilih"
+              className="absolute bottom-3 right-3 z-10 flex items-center gap-2 max-w-[calc(100%-190px)] rounded-lg bg-surface-container/95 backdrop-blur border border-outline-variant px-2.5 py-1.5 shadow-lg"
             >
-              <div className="flex items-start gap-2">
-                <span className="self-start px-2 py-0.5 rounded-full bg-surface-container-highest font-label text-[11px] text-on-surface">
-                  {selectedNode.kind === 'wiki'
-                    ? selectedNode.unresolved
-                      ? 'Belum ditulis'
-                      : 'Halaman wiki'
-                    : selectedNode.kind === 'skill'
-                      ? 'Skill'
-                      : selectedNode.kind === 'module'
-                        ? 'Modul'
-                        : 'Fitur'}
-                </span>
-                <div className="flex-1" />
-                <button
-                  type="button"
-                  aria-label="Tutup detail node"
-                  onClick={() => onSelectNodeId(null)}
-                  className="p-1 -m-1 rounded text-on-surface-variant hover:text-on-surface cursor-pointer"
-                >
-                  <X className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-              <h2 className="font-headline text-[20px] leading-tight text-on-surface break-words">
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  selectedNode.unresolved
+                    ? 'border border-dashed border-[#94A3B8] bg-[#172036]'
+                    : 'bg-[#38BDF8]'
+                }`}
+              />
+              <span
+                className="font-title text-[12px] text-on-surface truncate max-w-[200px]"
+                title={selectedNode.label}
+              >
                 {selectedNode.label}
-              </h2>
-              <p className="font-body text-body-sm text-on-surface-variant">
-                Terhubung ke {selectedNode.degree} node
-              </p>
-              {selectedNeighbors.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto flow-scroll">
-                  {selectedNeighbors.slice(0, 12).map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => onSelectNodeId(n.id)}
-                      className="px-2.5 py-1 rounded-full bg-surface-container-high border border-outline font-body text-[12px] text-on-surface hover:border-primary cursor-pointer max-w-full truncate"
-                    >
-                      {n.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                {selectedWiki ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenWikiSlug(selectedWiki.slug)}
-                    className="inline-flex items-center justify-center gap-1.5 h-10 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
-                  >
-                    <BookOpen className="w-4 h-4" aria-hidden="true" />
-                    <span>Buka</span>
-                  </button>
-                ) : selectedNode.unresolved && onCreateWikiFromLink ? (
-                  <button
-                    type="button"
-                    onClick={() => onCreateWikiFromLink(selectedNode.label)}
-                    className="inline-flex items-center justify-center gap-1.5 h-10 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" aria-hidden="true" />
-                    <span>Buat Wiki</span>
-                  </button>
-                ) : (
-                  <span />
-                )}
+              </span>
+              <span className="hidden sm:inline font-code text-[10.5px] text-on-surface-variant shrink-0">
+                · {selectedNode.degree}
+              </span>
+              {selectedWiki ? (
                 <button
                   type="button"
-                  aria-pressed={localGraphOnly}
-                  onClick={() => setLocalGraphOnly((v) => !v)}
-                  className={`inline-flex items-center justify-center gap-1.5 h-10 rounded-md border font-label text-label-md cursor-pointer ${
-                    localGraphOnly
-                      ? 'bg-surface-container-highest border-primary text-on-surface'
-                      : 'border-outline-variant text-on-surface hover:border-primary/60'
-                  }`}
+                  onClick={() => onOpenWikiSlug(selectedWiki.slug)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer shrink-0"
                 >
-                  <Compass className="w-4 h-4" aria-hidden="true" />
-                  <span>{localGraphOnly ? 'Semua node' : 'Sorot tetangga'}</span>
+                  <BookOpen className="w-3 h-3" aria-hidden="true" />
+                  <span>Buka</span>
                 </button>
-              </div>
-            </section>
+              ) : selectedNode.unresolved && onCreateWikiFromLink ? (
+                <button
+                  type="button"
+                  onClick={() => onCreateWikiFromLink(selectedNode.label)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  <span>Buat Wiki</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-pressed={localGraphOnly}
+                onClick={() => setLocalGraphOnly((v) => !v)}
+                title={localGraphOnly ? 'Tampilkan semua node' : 'Isolasi tetangga node ini'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded border font-label text-[11px] cursor-pointer shrink-0 ${
+                  localGraphOnly
+                    ? 'bg-primary/15 border-primary text-primary'
+                    : 'border-outline text-on-surface-variant hover:text-on-surface hover:border-outline-variant'
+                }`}
+              >
+                <Compass className="w-3 h-3" aria-hidden="true" />
+                <span className="hidden md:inline">
+                  {localGraphOnly ? 'Semua' : 'Local'}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label="Tutup pilihan node"
+                onClick={() => onSelectNodeId(null)}
+                className="p-0.5 rounded text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           )}
       </div>
     </div>
