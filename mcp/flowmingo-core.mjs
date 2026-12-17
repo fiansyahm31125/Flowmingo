@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SERVER_VERSION = '0.1.24';
+const SERVER_VERSION = '0.1.25';
 const CATALOG = JSON.parse(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'),
 );
@@ -61,8 +61,16 @@ const newItemId = (prefix) => `${prefix}-${Date.now().toString(16)}${(idCounter+
 
 function normalizeFolder(raw) {
   if (typeof raw !== 'string') return null;
-  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '');
   return cleaned || null;
+}
+
+function remapFolderPath(currentPath, oldPrefix, newPrefix) {
+  if (currentPath === oldPrefix) return newPrefix;
+  if (currentPath.startsWith(`${oldPrefix}/`)) {
+    return `${newPrefix}${currentPath.slice(oldPrefix.length)}`;
+  }
+  return currentPath;
 }
 
 function ensureInArray(state, key, value) {
@@ -389,9 +397,9 @@ function upsertSkill(state, args) {
   skill.id = id;
   skill.name = name;
   if (has(args, 'category')) {
-    const cat = optStr(args.category);
+    const cat = normalizeFolder(args.category);
     if (cat) {
-      ensureInArray(state, 'skillCategories', cat);
+      if (cat !== 'Umum') ensureInArray(state, 'skillCategories', cat);
       skill.category = cat;
     } else {
       delete skill.category;
@@ -789,7 +797,7 @@ const HANDLERS = {
   list_wiki: (s, a) => {
     const folder = normalizeFolder(a.folder);
     const wikis = s.wikis
-      .filter((w) => !folder || w.folder === folder)
+      .filter((w) => !folder || w.folder === folder || (w.folder && w.folder.startsWith(`${folder}/`)))
       .map((w) => ({ slug: w.slug, title: w.title, folder: w.folder ?? null, tags: w.tags, source: w.source, updatedAt: w.updatedAt }));
     return read({ total: wikis.length, wikis });
   },
@@ -812,7 +820,7 @@ const HANDLERS = {
     return read({ query: q, total: results.length, results });
   },
   list_wiki_folders: (s) => read({
-    folders: [...new Set([...strList(s.wikiFolders), ...s.wikis.map((w) => w.folder).filter(Boolean)])].sort(),
+    folders: [...new Set([...strList(s.wikiFolders), ...s.wikis.map((w) => w.folder).filter(Boolean)])],
   }),
   upsert_wiki_folder: (s, a) => {
     const folder = normalizeFolder(a.folder);
@@ -898,9 +906,13 @@ const HANDLERS = {
   },
 
   list_skills: (s, a) => {
-    const cat = argStr(a, 'category')?.toLowerCase();
+    const cat = normalizeFolder(a.category)?.toLowerCase() ?? null;
     const skills = s.skills
-      .filter((k) => !cat || String(k.category || '').toLowerCase() === cat)
+      .filter((k) => {
+        if (!cat) return true;
+        const sc = String(normalizeFolder(k.category) || '').toLowerCase();
+        return sc === cat || sc.startsWith(`${cat}/`);
+      })
       .map((k) => ({
         id: k.id, name: k.name, category: k.category ?? null, description: k.description,
         triggers: k.triggers, tags: k.tags, linkedModules: k.linkedModules,
@@ -916,23 +928,27 @@ const HANDLERS = {
     categories: [...new Set([...strList(s.skillCategories), ...s.skills.map((k) => k.category).filter(Boolean)])],
   }),
   upsert_skill_category: (s, a) => {
-    const name = argStr(a, 'name');
+    const name = normalizeFolder(a.name);
     if (!name) throw new Error("Parameter 'name' wajib diisi.");
     ensureInArray(s, 'skillCategories', name);
     appendLog(s, 'upsert_skill_category', `Kategori skill '${name}' dibuat`);
     return wrote({ name });
   },
   rename_skill_category: (s, a) => {
-    const oldName = argStr(a, 'oldName');
-    const newName = argStr(a, 'newName');
+    const oldName = normalizeFolder(a.oldName);
+    const newName = normalizeFolder(a.newName);
     if (!oldName || !newName) throw new Error("Parameter 'oldName' dan 'newName' wajib diisi.");
     if (oldName === 'Umum') throw new Error("Kategori bawaan 'Umum' tidak bisa diubah namanya.");
+    if (oldName === newName) return wrote({ oldName, newName, updatedSkills: 0 });
     const cur = strList(s.skillCategories);
-    s.skillCategories = [...new Set(cur.includes(oldName) ? cur.map((c) => (c === oldName ? newName : c)) : [...cur, newName])];
+    const hadOld = cur.some((c) => c === oldName || c.startsWith(`${oldName}/`));
+    const mapped = cur.map((c) => remapFolderPath(c, oldName, newName));
+    s.skillCategories = [...new Set(hadOld ? mapped : [...mapped, newName])];
     let updatedSkills = 0;
     for (const k of s.skills) {
-      if ((k.category || 'Umum') === oldName) {
-        k.category = newName;
+      const curCat = normalizeFolder(k.category) || 'Umum';
+      if (curCat === oldName || curCat.startsWith(`${oldName}/`)) {
+        k.category = remapFolderPath(curCat, oldName, newName);
         k.updatedAt = nowIso();
         updatedSkills += 1;
       }
@@ -941,15 +957,16 @@ const HANDLERS = {
     return wrote({ oldName, newName, updatedSkills });
   },
   delete_skill_category: (s, a) => {
-    const name = argStr(a, 'name');
+    const name = normalizeFolder(a.name);
     if (!name) throw new Error("Parameter 'name' wajib diisi.");
     if (name === 'Umum') throw new Error("Kategori bawaan 'Umum' tidak bisa dihapus.");
-    const moveTo = argStr(a, 'moveTo') ?? 'Umum';
-    s.skillCategories = strList(s.skillCategories).filter((c) => c !== name);
+    const moveTo = normalizeFolder(a.moveTo) ?? 'Umum';
+    s.skillCategories = strList(s.skillCategories).filter((c) => c !== name && !c.startsWith(`${name}/`));
     if (moveTo !== 'Umum') ensureInArray(s, 'skillCategories', moveTo);
     let movedSkills = 0;
     for (const k of s.skills) {
-      if ((k.category || 'Umum') === name) {
+      const curCat = normalizeFolder(k.category) || 'Umum';
+      if (curCat === name || curCat.startsWith(`${name}/`)) {
         k.category = moveTo;
         k.updatedAt = nowIso();
         movedSkills += 1;
@@ -963,6 +980,19 @@ const HANDLERS = {
     const skill = upsertSkill(s, a);
     appendLog(s, 'upsert_skill', `Skill '${skill.name}'`);
     return wrote(skill);
+  },
+  move_skill: (s, a) => {
+    const raw = argStr(a, 'id');
+    if (!raw) throw new Error("Parameter 'id' wajib diisi.");
+    const i = skillIndex(s, raw);
+    if (i < 0) throw new Error(`Skill '${raw}' tidak ditemukan.`);
+    const cat = normalizeFolder(a.category) ?? 'Umum';
+    const skill = s.skills[i];
+    if (cat !== 'Umum') ensureInArray(s, 'skillCategories', cat);
+    skill.category = cat;
+    skill.updatedAt = nowIso();
+    appendLog(s, 'move_skill', `Skill '${skill.name}' -> '${cat}'`);
+    return wrote({ id: skill.id, category: skill.category });
   },
   delete_skill: (s, a) => {
     const raw = argStr(a, 'id');

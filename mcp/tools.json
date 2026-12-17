@@ -373,10 +373,10 @@
       "name": "list_wiki",
       "scope": "wiki",
       "access": "read",
-      "description": "Daftar halaman Wiki beserta folder, tag, dan sumbernya.",
+      "description": "Daftar halaman Wiki beserta folder, tag, dan sumbernya (mendukung subfolder bertingkat /).",
       "inputSchema": {
         "type": "object",
-        "properties": { "folder": { "type": "string", "description": "Opsional: hanya folder ini." } }
+        "properties": { "folder": { "type": "string", "description": "Opsional: hanya folder ini beserta subfoldernya." } }
       }
     },
     {
@@ -498,10 +498,10 @@
       "name": "list_skills",
       "scope": "skills",
       "access": "read",
-      "description": "Daftar ringkas Skill (SKILL.md) beserta kategori, trigger, dan deskripsi.",
+      "description": "Daftar ringkas Skill (SKILL.md) beserta kategori/folder bertingkat, trigger, dan deskripsi.",
       "inputSchema": {
         "type": "object",
-        "properties": { "category": { "type": "string" } }
+        "properties": { "category": { "type": "string", "description": "Opsional: filter kategori/folder (termasuk subfoldernya)." } }
       }
     },
     {
@@ -526,18 +526,18 @@
       "name": "upsert_skill_category",
       "scope": "skills",
       "access": "write",
-      "description": "Buat atau pastikan kategori/folder Skill ada.",
+      "description": "Buat atau pastikan kategori/folder Skill ada (mendukung path bertingkat, mis. UI/Design).",
       "inputSchema": {
         "type": "object",
         "required": ["name"],
-        "properties": { "name": { "type": "string", "description": "Nama grup/folder skill (mis. UI, Backend, AI)." } }
+        "properties": { "name": { "type": "string", "description": "Nama atau path grup/folder skill (mis. UI, UI/Design, Backend/Auth)." } }
       }
     },
     {
       "name": "rename_skill_category",
       "scope": "skills",
       "access": "write",
-      "description": "Ubah nama kategori/folder Skill dan pindahkan seluruh skill di dalamnya ke nama baru.",
+      "description": "Ubah nama kategori/folder Skill dan perbarui seluruh subfolder serta skill di dalamnya.",
       "inputSchema": {
         "type": "object",
         "required": ["oldName", "newName"],
@@ -552,7 +552,7 @@
       "scope": "skills",
       "access": "write",
       "risky": true,
-      "description": "Hapus kategori/folder Skill dan pindahkan seluruh skill di dalamnya ke kategori target (default: Umum).",
+      "description": "Hapus kategori/folder Skill (beserta subfoldernya) dan pindahkan skill di dalamnya ke kategori target (default: Umum).",
       "inputSchema": {
         "type": "object",
         "required": ["name"],
@@ -573,12 +573,26 @@
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
-          "category": { "type": "string", "description": "Kelompok skill (mis. UI, Develop, Testing, Docs)." },
+          "category": { "type": "string", "description": "Kelompok/folder skill bertingkat (mis. UI/Design, Develop/Backend)." },
           "description": { "type": "string" },
           "triggers": { "type": "array", "items": { "type": "string" } },
           "instructions": { "type": "string" },
           "tags": { "type": "array", "items": { "type": "string" } },
           "linkedModules": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "name": "move_skill",
+      "scope": "skills",
+      "access": "write",
+      "description": "Pindahkan Skill ke folder/kategori lain (kosong = Umum).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "category": { "type": "string", "description": "Path kategori tujuan (mis. UI/Design). Kosongkan untuk Umum." }
         }
       }
     },

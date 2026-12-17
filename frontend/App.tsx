@@ -53,6 +53,7 @@ import {
   signOutGoogleDrive,
 } from './utils/driveAuth';
 import { createInitialState, wouldCreateCycle } from './utils/flowmingo';
+import { normalizeFolderPath, remapNestedPath } from './utils/folders';
 import {
   buildAgentsMdMarkdown,
   buildSprintSummaryMarkdown,
@@ -616,7 +617,7 @@ export default function App({
   };
 
   const handleCreateWikiFolder = (folderName: string) => {
-    const clean = folderName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const clean = normalizeFolderPath(folderName);
     if (!clean) return;
     setState((prev) => {
       const current = prev.wikiFolders ?? [];
@@ -627,46 +628,47 @@ export default function App({
   };
 
   const handleRenameWikiFolder = (oldName: string, newName: string) => {
-    const cleanNew = newName.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-    if (!cleanNew || cleanNew === oldName) return;
+    const cleanOld = normalizeFolderPath(oldName);
+    const cleanNew = normalizeFolderPath(newName);
+    if (!cleanOld || !cleanNew || cleanNew === cleanOld) return;
+    const prefix = `${cleanOld}/`;
     setState((prev) => {
-      const nextFolders = Array.from(
-        new Set(
-          (prev.wikiFolders ?? []).map((f) =>
-            f === oldName
-              ? cleanNew
-              : f.startsWith(`${oldName}/`)
-                ? `${cleanNew}${f.slice(oldName.length)}`
-                : f,
-          ),
-        ),
-      );
+      const curFolders = prev.wikiFolders ?? [];
+      const hadOld = curFolders.some((f) => f === cleanOld || f.startsWith(prefix));
+      const mapped = curFolders.map((f) => remapNestedPath(f, cleanOld, cleanNew));
+      const nextFolders = Array.from(new Set(hadOld ? mapped : [...mapped, cleanNew]));
       const nextWikis = prev.wikis.map((w) => {
-        if (!w.folder) return w;
-        if (w.folder === oldName) return { ...w, folder: cleanNew };
-        if (w.folder.startsWith(`${oldName}/`)) {
-          return { ...w, folder: `${cleanNew}${w.folder.slice(oldName.length)}` };
+        const curFolder = normalizeFolderPath(w.folder);
+        if (!curFolder) return w;
+        if (curFolder === cleanOld || curFolder.startsWith(prefix)) {
+          return {
+            ...w,
+            folder: remapNestedPath(curFolder, cleanOld, cleanNew),
+            updatedAt: new Date().toISOString(),
+          };
         }
         return w;
       });
       return { ...prev, wikiFolders: nextFolders, wikis: nextWikis };
     });
-    announce(`Folder "${oldName}" diubah menjadi "${cleanNew}"`);
+    announce(`Folder "${cleanOld}" diubah menjadi "${cleanNew}"`);
   };
 
   const handleDeleteWikiFolder = (folderName: string) => {
+    const clean = normalizeFolderPath(folderName);
+    if (!clean) return;
+    const prefix = `${clean}/`;
     setState((prev) => {
       const nextFolders = (prev.wikiFolders ?? []).filter(
-        (f) => f !== folderName && !f.startsWith(`${folderName}/`),
+        (f) => f !== clean && !f.startsWith(prefix),
       );
-      const nextWikis = prev.wikis.filter(
-        (w) =>
-          w.folder !== folderName &&
-          !(w.folder && w.folder.startsWith(`${folderName}/`)),
-      );
+      const nextWikis = prev.wikis.filter((w) => {
+        const curFolder = normalizeFolderPath(w.folder);
+        return curFolder !== clean && !curFolder.startsWith(prefix);
+      });
       return { ...prev, wikiFolders: nextFolders, wikis: nextWikis };
     });
-    announce(`Folder "${folderName}" beserta catatannya dihapus`);
+    announce(`Folder "${clean}" beserta catatannya dihapus`);
   };
 
   const handleMoveWiki = (
@@ -722,61 +724,88 @@ export default function App({
     targetFolder: string | null,
     position: 'before' | 'after' | 'inside',
   ) => {
+    const cleanSrc = normalizeFolderPath(sourceFolder);
+    if (!cleanSrc) return;
+    const leafName = cleanSrc.split('/').pop() || cleanSrc;
+
     if (targetFolder === null) {
-      const leafName = sourceFolder.split('/').pop() || sourceFolder;
-      if (leafName !== sourceFolder) {
-        handleRenameWikiFolder(sourceFolder, leafName);
+      if (leafName !== cleanSrc) {
+        handleRenameWikiFolder(cleanSrc, leafName);
       } else {
         setState((prev) => {
           const list = Array.from(
             new Set([
-              ...(prev.wikiFolders ?? []),
-              ...prev.wikis.map((w) => w.folder).filter((f): f is string => Boolean(f)),
+              ...(prev.wikiFolders ?? []).map((f) => normalizeFolderPath(f)).filter(Boolean),
+              ...prev.wikis.map((w) => normalizeFolderPath(w.folder)).filter(Boolean),
             ]),
           );
-          const without = list.filter((f) => f !== sourceFolder);
-          return { ...prev, wikiFolders: [...without, sourceFolder] };
+          const without = list.filter((f) => f !== cleanSrc);
+          return { ...prev, wikiFolders: [...without, cleanSrc] };
         });
       }
       return;
     }
 
+    const cleanTarget = normalizeFolderPath(targetFolder);
     if (
-      sourceFolder === targetFolder ||
-      targetFolder.startsWith(`${sourceFolder}/`)
+      !cleanTarget ||
+      cleanSrc === cleanTarget ||
+      cleanTarget.startsWith(`${cleanSrc}/`)
     ) {
       return;
     }
 
     if (position === 'inside') {
-      const leafName = sourceFolder.split('/').pop() || sourceFolder;
-      const nextPath = `${targetFolder}/${leafName}`;
-      if (nextPath !== sourceFolder) {
-        handleRenameWikiFolder(sourceFolder, nextPath);
+      const nextPath = `${cleanTarget}/${leafName}`;
+      if (nextPath !== cleanSrc) {
+        handleRenameWikiFolder(cleanSrc, nextPath);
       }
       return;
     }
 
-    // Reorder before/after targetFolder in wikiFolders
+    // Reorder before/after targetFolder (and adopt targetFolder's parent if moved across levels)
+    const targetParent = cleanTarget.includes('/')
+      ? cleanTarget.slice(0, cleanTarget.lastIndexOf('/'))
+      : '';
+    const nextPath = targetParent ? `${targetParent}/${leafName}` : leafName;
+    const prefix = `${cleanSrc}/`;
+
     setState((prev) => {
       const list = Array.from(
         new Set([
-          ...(prev.wikiFolders ?? []),
-          ...prev.wikis.map((w) => w.folder).filter((f): f is string => Boolean(f)),
+          ...(prev.wikiFolders ?? []).map((f) => normalizeFolderPath(f)).filter(Boolean),
+          ...prev.wikis.map((w) => normalizeFolderPath(w.folder)).filter(Boolean),
         ]),
       );
-      const without = list.filter((f) => f !== sourceFolder);
-      const idx = without.indexOf(targetFolder);
-      if (idx < 0) return prev;
-      const insertAt = position === 'after' ? idx + 1 : idx;
+      const uniqueAll = Array.from(
+        new Set(list.map((f) => remapNestedPath(f, cleanSrc, nextPath))),
+      );
+      const without = uniqueAll.filter((f) => f !== nextPath);
+      const idx = without.indexOf(cleanTarget);
+      const insertAt =
+        idx >= 0 ? (position === 'after' ? idx + 1 : idx) : without.length;
       const nextFolders = [
         ...without.slice(0, insertAt),
-        sourceFolder,
+        nextPath,
         ...without.slice(insertAt),
       ];
-      return { ...prev, wikiFolders: nextFolders };
+      const nextWikis =
+        nextPath === cleanSrc
+          ? prev.wikis
+          : prev.wikis.map((w) => {
+              const curFolder = normalizeFolderPath(w.folder);
+              if (curFolder === cleanSrc || curFolder.startsWith(prefix)) {
+                return {
+                  ...w,
+                  folder: remapNestedPath(curFolder, cleanSrc, nextPath),
+                  updatedAt: new Date().toISOString(),
+                };
+              }
+              return w;
+            });
+      return { ...prev, wikiFolders: nextFolders, wikis: nextWikis };
     });
-    announce(`Urutan folder "${sourceFolder}" diperbarui`);
+    announce(`Urutan folder "${leafName}" diperbarui`);
   };
 
   const handleDeleteWiki = (slug: string) => {
@@ -802,7 +831,7 @@ export default function App({
   }): string => {
     const id = input.id ? slugify(input.id) : slugify(input.name);
     const now = new Date().toISOString();
-    const cleanCat = input.category?.trim() || undefined;
+    const cleanCat = normalizeFolderPath(input.category) || undefined;
     setState((prev) => {
       const exists = prev.skills.some((s) => s.id === id);
       const nextSkill = {

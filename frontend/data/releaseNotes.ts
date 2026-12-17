@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.25',
+    title: 'Nested Folder Vault Wiki, Audit Bug Wiki/Skill & Sinkronisasi MCP move_skill',
+    date: '2026-12-17',
+    summary:
+      'Vault Wiki kini mendukung folder bertingkat (nested) lengkap dengan subfolder & drag-and-drop lintas level, sekaligus memperbaiki bug folder Wiki ter-reset saat edit dan menyelaraskan Skill Hub & MCP.',
+    items: [
+      {
+        category: 'new',
+        text: 'Nested Folder di Vault Wiki: tampilkan struktur subfolder bertingkat, tombol buat subfolder langsung pada setiap folder, jumlah catatan rekursif, serta drag-and-drop antar level folder.',
+      },
+      {
+        category: 'fixed',
+        text: 'Perbaikan bug kritis Wiki: mengedit judul, isi markdown, menyisipkan [[wikilink]], atau mencentang checkbox kini tetap mempertahankan folder catatan (sebelumnya ikut ter-reset ke Root).',
+      },
+      {
+        category: 'improved',
+        text: 'Audit Skill Hub & Wiki: hitungan folder induk di dropdown filter Skill Hub kini rekursif mencakup seluruh subfolder, duplikasi catatan/skill otomatis memberi nomor unik, dan folder otomatis terbuka saat catatan dibuat/dibuka.',
+      },
+      {
+        category: 'new',
+        text: 'MCP Wiki & Skill diperbarui (Desktop Rust & Node stdio): tambah tool move_skill, cascade path bertingkat (/) pada rename/delete kategori skill, serta filter subfolder otomatis di list_wiki dan list_skills.',
+      },
+    ],
+  },
+  {
     version: '0.1.24',
     title: 'Bar Aksi Graph Ringkas, Nested Folder Skill Hub & Drag-and-Drop Urutan PostDove',
     date: '2026-12-17',

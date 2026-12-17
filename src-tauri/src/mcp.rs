@@ -443,9 +443,27 @@ fn today_ymd() -> String {
 }
 
 fn normalize_folder(raw: &str) -> Option<String> {
-    let cleaned = raw.trim().replace('\\', "/");
-    let cleaned = cleaned.trim_matches('/').to_owned();
-    if cleaned.is_empty() { None } else { Some(cleaned) }
+    let parts: Vec<&str> = raw
+        .trim()
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn remap_folder_path(current: &str, old_prefix: &str, new_prefix: &str) -> String {
+    if current == old_prefix {
+        new_prefix.to_owned()
+    } else if let Some(rest) = current.strip_prefix(&format!("{old_prefix}/")) {
+        format!("{new_prefix}/{rest}")
+    } else {
+        current.to_owned()
+    }
 }
 
 fn ensure_string_in_array(state: &mut Value, key: &str, value: &str) {
@@ -865,9 +883,11 @@ fn upsert_skill_in_state(state: &mut Value, args: &Value) -> Value {
     obj.insert("id".to_owned(), json!(id));
     obj.insert("name".to_owned(), json!(name));
     if let Some(v) = args.get("category") {
-        match v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        match v.as_str().and_then(normalize_folder) {
             Some(cat) => {
-                ensure_string_in_array(state, "skillCategories", cat);
+                if cat != "Umum" {
+                    ensure_string_in_array(state, "skillCategories", &cat);
+                }
                 obj.insert("category".to_owned(), json!(cat));
             }
             None => {
@@ -1498,7 +1518,13 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|w| folder.as_ref().is_none_or(|f| w["folder"].as_str() == Some(f.as_str())))
+                .filter(|w| {
+                    folder.as_ref().is_none_or(|f| {
+                        w["folder"].as_str().and_then(normalize_folder).is_some_and(|wf| {
+                            wf == *f || wf.starts_with(&format!("{f}/"))
+                        })
+                    })
+                })
                 .map(|w| json!({
                     "slug": w["slug"], "title": w["title"], "folder": w["folder"],
                     "tags": w["tags"], "source": w["source"], "updatedAt": w["updatedAt"],
@@ -1546,7 +1572,6 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
                     }
                 }
             }
-            folders.sort();
             read_ok(json!({ "folders": folders }))
         }
         "upsert_wiki_folder" => {
@@ -1704,13 +1729,26 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
 
         // ----- skills -----
         "list_skills" => {
-            let cat = arg_str(args, "category").map(str::to_lowercase);
+            let cat = args["category"]
+                .as_str()
+                .and_then(normalize_folder)
+                .map(|c| c.to_lowercase());
             let summaries: Vec<Value> = state["skills"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|s| cat.as_ref().is_none_or(|c| s["category"].as_str().is_some_and(|sc| sc.to_lowercase() == *c)))
+                .filter(|s| {
+                    cat.as_ref().is_none_or(|c| {
+                        s["category"]
+                            .as_str()
+                            .and_then(normalize_folder)
+                            .is_some_and(|sc| {
+                                let scl = sc.to_lowercase();
+                                scl == *c || scl.starts_with(&format!("{c}/"))
+                            })
+                    })
+                })
                 .map(|s| json!({
                     "id": s["id"], "name": s["name"], "category": s["category"],
                     "description": s["description"], "triggers": s["triggers"],
@@ -1736,22 +1774,35 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             read_ok(json!({ "categories": cats }))
         }
         "upsert_skill_category" => {
-            let name = arg_str(args, "name").ok_or("Parameter 'name' wajib diisi.")?.to_owned();
+            let name = args["name"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'name' wajib diisi.")?;
             ensure_string_in_array(state, "skillCategories", &name);
             append_mcp_log(state, "upsert_skill_category", format!("Kategori skill '{name}' dibuat"));
             Ok((json!({ "name": name }), true))
         }
         "rename_skill_category" => {
-            let old_name = arg_str(args, "oldName").ok_or("Parameter 'oldName' wajib diisi.")?.to_owned();
-            let new_name = arg_str(args, "newName").ok_or("Parameter 'newName' wajib diisi.")?.to_owned();
+            let old_name = args["oldName"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'oldName' wajib diisi.")?;
+            let new_name = args["newName"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'newName' wajib diisi.")?;
             if old_name == "Umum" {
                 return Err("Kategori bawaan 'Umum' tidak bisa diubah namanya.".to_owned());
             }
+            if old_name == new_name {
+                return Ok((json!({ "oldName": old_name, "newName": new_name, "updatedSkills": 0 }), false));
+            }
+            let prefix = format!("{old_name}/");
             let cur = str_list(&state["skillCategories"]);
+            let had_old = cur.iter().any(|c| c == &old_name || c.starts_with(&prefix));
             let mut next_cats: Vec<String> = Vec::new();
-            let had_old = cur.iter().any(|c| c == &old_name);
             for c in cur {
-                let mapped = if c == old_name { new_name.clone() } else { c };
+                let mapped = remap_folder_path(&c, &old_name, &new_name);
                 if !next_cats.contains(&mapped) {
                     next_cats.push(mapped);
                 }
@@ -1763,9 +1814,12 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             let mut updated_skills = 0usize;
             if let Some(skills) = state["skills"].as_array_mut() {
                 for s in skills.iter_mut() {
-                    let cur_cat = s["category"].as_str().filter(|x| !x.is_empty()).unwrap_or("Umum");
-                    if cur_cat == old_name {
-                        s["category"] = json!(new_name);
+                    let cur_cat = s["category"]
+                        .as_str()
+                        .and_then(normalize_folder)
+                        .unwrap_or_else(|| "Umum".to_owned());
+                    if cur_cat == old_name || cur_cat.starts_with(&prefix) {
+                        s["category"] = json!(remap_folder_path(&cur_cat, &old_name, &new_name));
                         s["updatedAt"] = json!(now_iso_stamp());
                         updated_skills += 1;
                     }
@@ -1775,14 +1829,21 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             Ok((json!({ "oldName": old_name, "newName": new_name, "updatedSkills": updated_skills }), true))
         }
         "delete_skill_category" => {
-            let name = arg_str(args, "name").ok_or("Parameter 'name' wajib diisi.")?.to_owned();
+            let name = args["name"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'name' wajib diisi.")?;
             if name == "Umum" {
                 return Err("Kategori bawaan 'Umum' tidak bisa dihapus.".to_owned());
             }
-            let move_to = arg_str(args, "moveTo").unwrap_or("Umum").to_owned();
+            let move_to = args["moveTo"]
+                .as_str()
+                .and_then(normalize_folder)
+                .unwrap_or_else(|| "Umum".to_owned());
+            let prefix = format!("{name}/");
             let next_cats: Vec<String> = str_list(&state["skillCategories"])
                 .into_iter()
-                .filter(|c| c != &name)
+                .filter(|c| c != &name && !c.starts_with(&prefix))
                 .collect();
             state["skillCategories"] = json!(next_cats);
             if move_to != "Umum" {
@@ -1791,8 +1852,11 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             let mut moved_skills = 0usize;
             if let Some(skills) = state["skills"].as_array_mut() {
                 for s in skills.iter_mut() {
-                    let cur_cat = s["category"].as_str().filter(|x| !x.is_empty()).unwrap_or("Umum");
-                    if cur_cat == name {
+                    let cur_cat = s["category"]
+                        .as_str()
+                        .and_then(normalize_folder)
+                        .unwrap_or_else(|| "Umum".to_owned());
+                    if cur_cat == name || cur_cat.starts_with(&prefix) {
                         s["category"] = json!(move_to);
                         s["updatedAt"] = json!(now_iso_stamp());
                         moved_skills += 1;
@@ -1809,6 +1873,25 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             let skill = upsert_skill_in_state(state, args);
             append_mcp_log(state, "upsert_skill", format!("Skill '{}'", skill["name"].as_str().unwrap_or("")));
             Ok((skill, true))
+        }
+        "move_skill" => {
+            let raw = arg_str(args, "id").ok_or("Parameter 'id' wajib diisi.")?;
+            let i = skill_index(state, raw).ok_or_else(|| format!("Skill '{raw}' tidak ditemukan."))?;
+            let cat = args["category"]
+                .as_str()
+                .and_then(normalize_folder)
+                .unwrap_or_else(|| "Umum".to_owned());
+            if cat != "Umum" {
+                ensure_string_in_array(state, "skillCategories", &cat);
+            }
+            let skill = &mut state["skills"][i];
+            skill["category"] = json!(cat);
+            skill["updatedAt"] = json!(now_iso_stamp());
+            let sid = skill["id"].clone();
+            let scat = skill["category"].clone();
+            let sname = skill["name"].as_str().unwrap_or("").to_owned();
+            append_mcp_log(state, "move_skill", format!("Skill '{sname}' -> '{cat}'"));
+            Ok((json!({ "id": sid, "category": scat }), true))
         }
         "delete_skill" => {
             let raw = arg_str(args, "id").ok_or("Parameter 'id' wajib diisi.")?;

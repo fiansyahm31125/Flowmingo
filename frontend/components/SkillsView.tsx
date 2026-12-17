@@ -31,6 +31,14 @@ import {
   pickProjectFolder,
 } from '../utils/desktop';
 import { buildAgentsMdMarkdown, formatSkillMd } from '../utils/generators';
+import {
+  buildFolderTree,
+  collectOrderedFolderPaths,
+  type FolderTreeNode,
+  listAncestorPaths,
+  normalizeFolderPath,
+} from '../utils/folders';
+import { slugify } from '../utils/graph';
 
 const DEFAULT_SKILL_GROUPS = ['UI', 'Develop', 'Testing', 'Docs', 'DevOps', 'Umum'];
 
@@ -64,69 +72,6 @@ interface SkillsViewProps {
   ) => void;
   onDeleteSkill: (id: string) => void;
   onAnnounce: (msg: string) => void;
-}
-
-interface SkillFolderNode {
-  path: string;
-  name: string;
-  depth: number;
-  children: SkillFolderNode[];
-  directSkills: SkillItem[];
-  totalCount: number;
-}
-
-function buildSkillFolderTree(
-  orderedPaths: string[],
-  skillsByPath: Map<string, SkillItem[]>,
-): SkillFolderNode[] {
-  const nodeMap = new Map<string, SkillFolderNode>();
-  const roots: SkillFolderNode[] = [];
-
-  const ensureNode = (fullPath: string): SkillFolderNode => {
-    const clean = fullPath.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || 'Umum';
-    const existing = nodeMap.get(clean);
-    if (existing) return existing;
-
-    const parts = clean.split('/').filter(Boolean);
-    const name = parts[parts.length - 1] || clean;
-    const depth = Math.max(0, parts.length - 1);
-    const node: SkillFolderNode = {
-      path: clean,
-      name,
-      depth,
-      children: [],
-      directSkills: skillsByPath.get(clean) ?? [],
-      totalCount: 0,
-    };
-    nodeMap.set(clean, node);
-
-    if (parts.length > 1) {
-      const parentPath = parts.slice(0, -1).join('/');
-      const parent = ensureNode(parentPath);
-      if (!parent.children.some((c) => c.path === clean)) {
-        parent.children.push(node);
-      }
-    } else {
-      roots.push(node);
-    }
-    return node;
-  };
-
-  for (const p of orderedPaths) {
-    ensureNode(p);
-  }
-  for (const p of skillsByPath.keys()) {
-    ensureNode(p);
-  }
-
-  const computeTotal = (n: SkillFolderNode): number => {
-    let sum = n.directSkills.length;
-    for (const c of n.children) sum += computeTotal(c);
-    n.totalCount = sum;
-    return sum;
-  };
-  for (const r of roots) computeTotal(r);
-  return roots;
 }
 
 export function SkillsView({
@@ -188,14 +133,26 @@ export function SkillsView({
     frame: number;
   } | null>(null);
 
-  const allGroups = useMemo(() => {
-    const set = new Set<string>([...skillCategories, ...DEFAULT_SKILL_GROUPS]);
-    for (const s of skills) {
-      const cat = s.category?.trim();
-      if (cat) set.add(cat);
-    }
-    return [...set];
-  }, [skillCategories, skills]);
+  const allGroups = useMemo(
+    () =>
+      collectOrderedFolderPaths(
+        [...skillCategories, ...DEFAULT_SKILL_GROUPS],
+        skills.map((s) => normalizeFolderPath(s.category) || 'Umum'),
+      ),
+    [skillCategories, skills],
+  );
+
+  function expandCategoryAncestors(category?: string | null) {
+    const clean = normalizeFolderPath(category);
+    if (!clean) return;
+    setCollapsedGroups((prev) => {
+      const next = { ...prev };
+      for (const anc of listAncestorPaths(clean)) {
+        next[anc] = false;
+      }
+      return next;
+    });
+  }
 
   function targetAt(x: number, y: number, item: SkillDragItem): SkillDropTarget | null {
     const hit = document.elementFromPoint(x, y);
@@ -338,9 +295,10 @@ export function SkillsView({
         onMoveSkill?.(item.id, 'Umum');
       } else if (target.kind === 'folder') {
         onMoveSkill?.(item.id, target.folder);
-        setCollapsedGroups((p) => ({ ...p, [target.folder]: false }));
+        expandCategoryAncestors(target.folder);
       } else if (target.kind === 'skill') {
         onMoveSkill?.(item.id, target.folder, target.id, target.position);
+        expandCategoryAncestors(target.folder);
       }
     } else if (item.kind === 'folder') {
       if (target.kind === 'root') {
@@ -348,7 +306,7 @@ export function SkillsView({
       } else if (target.kind === 'folder') {
         onReorderCategory?.(item.folder, target.folder, target.position);
         if (target.position === 'inside') {
-          setCollapsedGroups((p) => ({ ...p, [target.folder]: false }));
+          expandCategoryAncestors(target.folder);
         }
       }
     }
@@ -363,7 +321,7 @@ export function SkillsView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return skills.filter((s) => {
-      const cat = s.category?.trim() || 'Umum';
+      const cat = normalizeFolderPath(s.category) || 'Umum';
       if (
         activeGroupFilter !== 'semua' &&
         cat !== activeGroupFilter &&
@@ -385,10 +343,10 @@ export function SkillsView({
   const folderTree = useMemo(() => {
     const skillsByPath = new Map<string, SkillItem[]>();
     for (const sk of filtered) {
-      const cat = sk.category?.trim() || 'Umum';
-      const list = skillsByPath.get(cat) ?? [];
+      const cleanCat = normalizeFolderPath(sk.category) || 'Umum';
+      const list = skillsByPath.get(cleanCat) ?? [];
       list.push(sk);
-      skillsByPath.set(cat, list);
+      skillsByPath.set(cleanCat, list);
     }
     const hasSearch = search.trim().length > 0;
     const orderedPaths = hasSearch
@@ -399,10 +357,10 @@ export function SkillsView({
               grp === activeGroupFilter ||
               grp.startsWith(`${activeGroupFilter}/`)) &&
             ((skillsByPath.get(grp)?.length ?? 0) > 0 ||
-              skillCategories.includes(grp) ||
+              skillCategories.some((c) => c === grp || c.startsWith(`${grp}/`)) ||
               activeGroupFilter === grp),
         );
-    return buildSkillFolderTree(orderedPaths, skillsByPath);
+    return buildFolderTree(orderedPaths, skillsByPath, 'Umum');
   }, [filtered, allGroups, skillCategories, activeGroupFilter, search]);
 
   const rawSkillMd = useMemo(
@@ -414,15 +372,24 @@ export function SkillsView({
     e.preventDefault();
     const clean = newName.trim();
     if (!clean) return;
+    const targetCat = normalizeFolderPath(newCategory) || 'Umum';
     const id = onUpsertSkill({
       name: clean,
-      category: newCategory || 'Umum',
+      category: targetCat,
       description: `Panduan skill ${clean} untuk coding agent.`,
       triggers: [clean.toLowerCase()],
       instructions: `## Langkah Kerja\n1. Pahami konteks proyek lewat MCP Flowmingo.\n2. Terapkan standar ${clean}.\n3. Verifikasi hasil dengan test & build.`,
       tags: ['custom'],
       linkedModules: ['Core'],
     });
+    expandCategoryAncestors(targetCat);
+    if (
+      activeGroupFilter !== 'semua' &&
+      targetCat !== activeGroupFilter &&
+      !targetCat.startsWith(`${activeGroupFilter}/`)
+    ) {
+      setActiveGroupFilter('semua');
+    }
     setNewName('');
     setSelectedId(id);
   }
@@ -487,8 +454,11 @@ export function SkillsView({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setShowNewGroup((v) => !v)}
-              title="Buat kelompok/folder skill baru (seperti bookmark browser)"
+              onClick={() => {
+                setNewGroupParent('');
+                setShowNewGroup((v) => !v);
+              }}
+              title="Buat kelompok/folder skill baru (bisa bertingkat, mis. UI/Design)"
               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] font-label text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
             >
               <FolderPlus className="w-3 h-3" aria-hidden="true" />
@@ -581,9 +551,10 @@ export function SkillsView({
           >
             <option value="semua">Semua Grup ({skills.length})</option>
             {allGroups.map((grp) => {
-              const count = skills.filter(
-                (s) => (s.category?.trim() || 'Umum') === grp,
-              ).length;
+              const count = skills.filter((s) => {
+                const cat = normalizeFolderPath(s.category) || 'Umum';
+                return cat === grp || cat.startsWith(`${grp}/`);
+              }).length;
               return (
                 <option key={grp} value={grp}>
                   {grp} ({count})
@@ -668,7 +639,7 @@ export function SkillsView({
           className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1 select-none"
         >
           {(() => {
-            const renderFolderNode = (node: SkillFolderNode) => {
+            const renderFolderNode = (node: FolderTreeNode<SkillItem>) => {
               const groupName = node.path;
               const isCollapsed = Boolean(collapsedGroups[groupName]);
               const isRenaming = renamingGroup === groupName;
@@ -877,12 +848,12 @@ export function SkillsView({
                   {!isCollapsed && (
                     <div className="flex flex-col gap-0.5">
                       {node.children.map((child) => renderFolderNode(child))}
-                      {node.directSkills.length > 0 && (
+                      {node.directItems.length > 0 && (
                         <div
                           style={{ marginLeft: 12 + Math.min(node.depth, 5) * 12 }}
                           className="pl-2 border-l border-outline flex flex-col gap-0.5"
                         >
-                          {node.directSkills.map((sk) => {
+                          {node.directItems.map((sk) => {
                             const active = sk.id === currentId;
                             const skillPos =
                               dropTarget?.kind === 'skill' && dropTarget.id === sk.id
@@ -1125,7 +1096,12 @@ export function SkillsView({
                           role="menuitem"
                           onClick={() => {
                             setMoreOpen(false);
-                    const copyName = `${currentSkill.name}-copy`;
+                    let copyName = `${currentSkill.name}-copy`;
+                    let n = 2;
+                    while (skills.some((s) => s.id === slugify(copyName))) {
+                      copyName = `${currentSkill.name}-copy-${n}`;
+                      n += 1;
+                    }
                     const newId = onUpsertSkill({
                       name: copyName,
                       category: currentSkill.category ?? 'Umum',

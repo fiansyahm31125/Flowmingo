@@ -93,19 +93,22 @@ describe('flowmingo-mcp stdio bridge', () => {
   it('supports full CRUD for skill categories, wiki folders, saved projects, and MCP logs', () => {
     const state: Json = {};
 
-    // Skill categories CRUD
-    call(state, 'upsert_skill_category', { name: 'Frontend' });
-    call(state, 'upsert_skill', { name: 'tailwind-pro', category: 'Frontend', instructions: 'use tokens' });
-    expect(call(state, 'list_skill_categories').structuredContent.categories).toContain('Frontend');
-    call(state, 'rename_skill_category', { oldName: 'Frontend', newName: 'UI Design' });
-    expect(state.skills[0].category).toBe('UI Design');
-    expect(call(state, 'list_skill_categories').structuredContent.categories).toContain('UI Design');
-    call(state, 'delete_skill_category', { name: 'UI Design' });
+    // Skill categories nested CRUD + move_skill
+    call(state, 'upsert_skill_category', { name: 'Frontend/UI' });
+    call(state, 'upsert_skill', { name: 'tailwind-pro', category: 'Frontend/UI', instructions: 'use tokens' });
+    expect(call(state, 'list_skills', { category: 'Frontend' }).structuredContent.total).toBe(1);
+    expect(call(state, 'list_skill_categories').structuredContent.categories).toContain('Frontend/UI');
+    call(state, 'rename_skill_category', { oldName: 'Frontend', newName: 'Web' });
+    expect(state.skills[0].category).toBe('Web/UI');
+    call(state, 'move_skill', { id: 'tailwind-pro', category: 'Develop/CSS' });
+    expect(state.skills[0].category).toBe('Develop/CSS');
+    call(state, 'delete_skill_category', { name: 'Develop' });
     expect(state.skills[0].category).toBe('Umum');
 
-    // Wiki folders CRUD
+    // Wiki folders nested CRUD
     call(state, 'upsert_wiki_folder', { folder: 'Specs/API' });
     call(state, 'upsert_wiki', { title: 'Auth Spec', folder: 'Specs/API', content: '# Auth' });
+    expect(call(state, 'list_wiki', { folder: 'Specs' }).structuredContent.total).toBe(1);
     call(state, 'rename_wiki_folder', { oldName: 'Specs', newName: 'Docs' });
     expect(state.wikis[0].folder).toBe('Docs/API');
     call(state, 'delete_wiki_folder', { folder: 'Docs', deletePages: false });

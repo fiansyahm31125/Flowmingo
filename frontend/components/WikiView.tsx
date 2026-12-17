@@ -39,6 +39,13 @@ import {
   slugify,
 } from '../utils/graph';
 import {
+  buildFolderTree,
+  collectOrderedFolderPaths,
+  type FolderTreeNode,
+  listAncestorPaths,
+  normalizeFolderPath,
+} from '../utils/folders';
+import {
   isSafeExternalUrl,
   parseInlineTokens,
   parseMarkdownBlocks,
@@ -124,6 +131,7 @@ export function WikiView({
   const [searchQuery, setSearchQuery] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderParent, setNewFolderParent] = useState('');
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [targetFolder, setTargetFolder] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
@@ -170,6 +178,18 @@ export function WikiView({
       : (wikis[0]?.slug ?? null);
   const currentPage = wikis.find((w) => w.slug === currentSlug) ?? null;
 
+  function expandFolderAncestors(folder?: string | null) {
+    const clean = normalizeFolderPath(folder);
+    if (!clean) return;
+    setCollapsedFolders((prev) => {
+      const next = { ...prev };
+      for (const anc of listAncestorPaths(clean)) {
+        next[anc] = false;
+      }
+      return next;
+    });
+  }
+
   function navigateToSlug(nextSlug: string, recordHistory = true) {
     if (recordHistory && currentSlug && currentSlug !== nextSlug) {
       setHistory((prev) => {
@@ -182,6 +202,10 @@ export function WikiView({
         setHistoryIndex(base.length - 1);
         return base.slice(-25);
       });
+    }
+    const targetPage = wikis.find((w) => w.slug === nextSlug);
+    if (targetPage?.folder) {
+      expandFolderAncestors(targetPage.folder);
     }
     setSuggest(null);
     onSelectSlug(nextSlug);
@@ -346,9 +370,10 @@ export function WikiView({
         onMoveWiki?.(item.slug, '');
       } else if (target.kind === 'folder') {
         onMoveWiki?.(item.slug, target.folder);
-        setCollapsedFolders((p) => ({ ...p, [target.folder]: false }));
+        expandFolderAncestors(target.folder);
       } else if (target.kind === 'wiki') {
         onMoveWiki?.(item.slug, target.folder, target.slug, target.position);
+        expandFolderAncestors(target.folder);
       }
     } else if (item.kind === 'folder') {
       if (target.kind === 'root') {
@@ -356,24 +381,20 @@ export function WikiView({
       } else if (target.kind === 'folder') {
         onReorderFolder?.(item.folder, target.folder, target.position);
         if (target.position === 'inside') {
-          setCollapsedFolders((p) => ({ ...p, [target.folder]: false }));
+          expandFolderAncestors(target.folder);
         }
       }
     }
   }
 
-  const allFolders = useMemo(() => {
-    const set = new Set<string>();
-    for (const f of wikiFolders) {
-      const clean = f.trim().replace(/^\/+|\/+$/g, '');
-      if (clean) set.add(clean);
-    }
-    for (const w of wikis) {
-      const clean = (w.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
-      if (clean) set.add(clean);
-    }
-    return [...set];
-  }, [wikiFolders, wikis]);
+  const allFolders = useMemo(
+    () =>
+      collectOrderedFolderPaths(
+        wikiFolders,
+        wikis.map((w) => w.folder),
+      ),
+    [wikiFolders, wikis],
+  );
 
   const filteredPages = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
@@ -388,23 +409,28 @@ export function WikiView({
   }, [wikis, searchQuery]);
 
   const rootPages = useMemo(
-    () => filteredPages.filter((w) => !(w.folder ?? '').trim()),
+    () => filteredPages.filter((w) => !normalizeFolderPath(w.folder)),
     [filteredPages],
   );
 
-  const pagesByFolder = useMemo(() => {
-    const map = new Map<string, WikiPage[]>();
-    for (const f of allFolders) map.set(f, []);
+  const folderTree = useMemo(() => {
+    const itemsByPath = new Map<string, WikiPage[]>();
     for (const w of filteredPages) {
-      const f = (w.folder ?? '').trim().replace(/^\/+|\/+$/g, '');
+      const f = normalizeFolderPath(w.folder);
       if (f) {
-        const list = map.get(f) ?? [];
+        const list = itemsByPath.get(f) ?? [];
         list.push(w);
-        map.set(f, list);
+        itemsByPath.set(f, list);
       }
     }
-    return map;
-  }, [allFolders, filteredPages]);
+    const needle = searchQuery.trim().toLowerCase();
+    const orderedPaths = needle
+      ? allFolders.filter(
+          (f) => itemsByPath.has(f) || f.toLowerCase().includes(needle),
+        )
+      : allFolders;
+    return buildFolderTree(orderedPaths, itemsByPath);
+  }, [allFolders, filteredPages, searchQuery]);
 
   const backlinks = useMemo(
     () => (currentPage ? getBacklinks(currentPage.slug, features, wikis) : []),
@@ -438,12 +464,14 @@ export function WikiView({
     e.preventDefault();
     const title = newTitle.trim();
     if (!title) return;
+    const cleanTarget = normalizeFolderPath(targetFolder);
     const slug = onUpsertWiki({
       title,
       content: `# ${title}\n\nTulis catatan di sini, atau buat catatan baru langsung dari tautan [[create a link]].\n`,
-      folder: targetFolder || undefined,
+      folder: cleanTarget || undefined,
       tags: ['catatan'],
     });
+    if (cleanTarget) expandFolderAncestors(cleanTarget);
     setNewTitle('');
     setCreatedBanner(null);
     navigateToSlug(slug);
@@ -451,11 +479,14 @@ export function WikiView({
 
   function handleCreateFolderSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const clean = newFolderName.trim().replace(/^\/+|\/+$/g, '');
-    if (!clean) return;
-    onCreateFolder?.(clean);
-    setTargetFolder(clean);
+    const cleanLeaf = normalizeFolderPath(newFolderName);
+    if (!cleanLeaf) return;
+    const fullPath = newFolderParent ? `${newFolderParent}/${cleanLeaf}` : cleanLeaf;
+    onCreateFolder?.(fullPath);
+    expandFolderAncestors(fullPath);
+    setTargetFolder(fullPath);
     setNewFolderName('');
+    setNewFolderParent('');
     setShowNewFolder(false);
   }
 
@@ -495,6 +526,7 @@ export function WikiView({
       slug: currentPage.slug,
       title: currentPage.title,
       content: nextContent,
+      folder: currentPage.folder,
       tags: currentPage.tags,
     });
     setSuggest(null);
@@ -529,6 +561,7 @@ export function WikiView({
       slug: currentPage.slug,
       title: currentPage.title,
       content: nextContent,
+      folder: currentPage.folder,
       tags: currentPage.tags,
     });
     requestAnimationFrame(() => {
@@ -652,9 +685,12 @@ export function WikiView({
             {onCreateFolder && (
               <button
                 type="button"
-                title="Buat folder baru di Vault Wiki"
+                title="Buat folder baru di Vault Wiki (bisa bertingkat, mis. Docs/API)"
                 aria-label="Buat folder baru"
-                onClick={() => setShowNewFolder((v) => !v)}
+                onClick={() => {
+                  setNewFolderParent('');
+                  setShowNewFolder((v) => !v);
+                }}
                 className="p-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
               >
                 <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -686,25 +722,44 @@ export function WikiView({
         </div>
 
         {showNewFolder && (
-          <form onSubmit={handleCreateFolderSubmit} className="flex gap-1.5">
-            <label htmlFor="new-wiki-folder" className="sr-only-live">
-              Nama folder wiki baru
-            </label>
-            <input
-              id="new-wiki-folder"
-              type="text"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="Nama folder (mis. Penjelasan)..."
-              className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-primary/50 px-2.5 py-1 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60"
-            />
-            <button
-              type="submit"
-              disabled={!newFolderName.trim()}
-              className="px-2 py-1 rounded bg-primary text-on-primary font-label text-label-sm cursor-pointer disabled:opacity-50"
-            >
-              Buat
-            </button>
+          <form onSubmit={handleCreateFolderSubmit} className="flex flex-col gap-1">
+            {newFolderParent && (
+              <div className="flex items-center justify-between text-[11px] text-primary px-1">
+                <span className="truncate">Subfolder di: /{newFolderParent}</span>
+                <button
+                  type="button"
+                  onClick={() => setNewFolderParent('')}
+                  className="text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0"
+                >
+                  Root
+                </button>
+              </div>
+            )}
+            <div className="flex gap-1.5">
+              <label htmlFor="new-wiki-folder" className="sr-only-live">
+                Nama folder wiki baru
+              </label>
+              <input
+                id="new-wiki-folder"
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder={
+                  newFolderParent
+                    ? `Nama subfolder di /${newFolderParent}...`
+                    : 'Nama folder (mis. Docs atau Docs/API)...'
+                }
+                autoFocus
+                className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-primary/50 px-2.5 py-1 font-body text-body-sm text-on-surface placeholder:text-on-surface-variant/60"
+              />
+              <button
+                type="submit"
+                disabled={!newFolderName.trim()}
+                className="px-2 py-1 rounded bg-primary text-on-primary font-label text-label-sm cursor-pointer disabled:opacity-50"
+              >
+                Buat
+              </button>
+            </div>
           </form>
         )}
 
@@ -785,30 +840,26 @@ export function WikiView({
           }}
           className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1 select-none"
         >
-          {/* Obsidian Folder Tree with PostDove-grade Pointer Drag & Drop */}
-          {allFolders.map((folder) => {
-            const folderPages = pagesByFolder.get(folder) ?? [];
-            const isCollapsed = Boolean(collapsedFolders[folder]);
-            const isRenaming = renamingFolder === folder;
-            const folderPosition =
-              dropTarget?.kind === 'folder' && dropTarget.folder === folder
-                ? dropTarget.position
-                : undefined;
-            const isDraggingThisFolder =
-              draggingItem?.kind === 'folder' && draggingItem.folder === folder;
-            return (
-              <div
-                key={`folder:${folder}`}
-                className={`flex flex-col gap-0.5 ${isDraggingThisFolder ? 'opacity-40' : ''}`}
-              >
+          {/* Nested Obsidian Folder Tree with PostDove-grade Pointer Drag & Drop */}
+          {(() => {
+            const renderNoteRow = (page: WikiPage, folderPath: string, rootStyle: boolean) => {
+              const isSelected = page.slug === currentSlug;
+              const notePos =
+                dropTarget?.kind === 'wiki' && dropTarget.slug === page.slug
+                  ? dropTarget.position
+                  : undefined;
+              const isDraggingNote =
+                draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
+              return (
                 <div
-                  data-wiki-folder-drop={folder}
+                  key={page.slug}
+                  data-wiki-note-drop={page.slug}
+                  data-wiki-note-folder={folderPath}
                   onPointerDown={(e) => {
-                    if (isRenaming || !onReorderFolder || !e.isPrimary || e.button !== 0) return;
-                    if ((e.target as Element).closest('button:not([data-folder-grip])')) return;
+                    if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
                     const bounds = e.currentTarget.getBoundingClientRect();
                     gestureRef.current = {
-                      item: { kind: 'folder', folder, label: folder },
+                      item: { kind: 'wiki', slug: page.slug, label: page.title },
                       pointer: e.pointerId,
                       x: e.clientX,
                       y: e.clientY,
@@ -821,288 +872,261 @@ export function WikiView({
                       frame: 0,
                     };
                   }}
-                  className={`relative flex items-center gap-1 rounded-md px-1.5 py-1 group transition-colors ${
-                    folderPosition === 'inside'
-                      ? 'bg-primary/15 outline outline-1 -outline-offset-1 outline-primary'
-                      : 'hover:bg-surface-container-low'
-                  }`}
+                  className={`relative ${isDraggingNote ? 'opacity-40' : ''}`}
                 >
-                  {(folderPosition === 'before' || folderPosition === 'after') && (
+                  {(notePos === 'before' || notePos === 'after') && (
                     <span
                       aria-hidden="true"
-                      className={`pointer-events-none absolute left-1.5 right-1.5 h-0.5 bg-primary rounded-full ${
-                        folderPosition === 'before' ? 'top-0' : 'bottom-0'
+                      className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
+                        notePos === 'before' ? 'top-0' : 'bottom-0'
                       }`}
                     />
                   )}
-                  <GripVertical
-                    className="w-3 h-3 text-on-surface-variant/45 group-hover:text-on-surface-variant shrink-0 cursor-grab active:cursor-grabbing"
-                    aria-hidden="true"
-                  />
                   <button
                     type="button"
-                    onClick={() =>
-                      setCollapsedFolders((prev) => ({
-                        ...prev,
-                        [folder]: !prev[folder],
-                      }))
-                    }
-                    className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
-                    aria-label={isCollapsed ? `Buka folder ${folder}` : `Tutup folder ${folder}`}
+                    onClick={() => {
+                      setCreatedBanner(null);
+                      navigateToSlug(page.slug);
+                    }}
+                    className={`w-full text-left rounded-md ${
+                      rootStyle ? 'px-2.5 py-2' : 'px-2 py-1.5'
+                    } border transition-colors cursor-grab active:cursor-grabbing touch-none group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      isSelected
+                        ? 'bg-surface-container-high border-primary/70 text-on-surface'
+                        : rootStyle
+                          ? 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+                          : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+                    }`}
                   >
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="flex items-center gap-1 min-w-0">
+                        <GripVertical
+                          className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={`font-title truncate ${
+                            rootStyle ? 'text-title-sm' : 'text-[12.5px]'
+                          }`}
+                        >
+                          {page.title}
+                        </span>
+                      </span>
+                      {page.source === 'mcp' ? (
+                        <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                      ) : (
+                        <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
+                    {rootStyle && page.tags.length > 0 && (
+                      <p className="font-code text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
+                        {page.tags.map((t) => `#${t}`).join(' ')}
+                      </p>
                     )}
                   </button>
-                  {isCollapsed ? (
-                    <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
-                  ) : (
-                    <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
-                  )}
-                  {isRenaming ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const next = renameDraft.trim().replace(/^\/+|\/+$/g, '');
-                        if (next && next !== folder) {
-                          onRenameFolder?.(folder, next);
-                        }
-                        setRenamingFolder(null);
-                      }}
-                      className="flex-1 flex items-center gap-1 min-w-0"
-                    >
-                      <input
-                        type="text"
-                        value={renameDraft}
-                        onChange={(e) => setRenameDraft(e.target.value)}
-                        className="flex-1 min-w-0 rounded bg-surface-container-low border border-primary px-1.5 py-0.5 text-[12px] text-on-surface"
-                        autoFocus
-                      />
-                      <button type="submit" className="text-success cursor-pointer" aria-label="Simpan nama folder">
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                      <button type="button" onClick={() => setRenamingFolder(null)} className="text-on-surface-variant cursor-pointer" aria-label="Batal">
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        data-folder-grip="true"
-                        onClick={() => setTargetFolder(folder)}
-                        className="flex-1 text-left font-title text-[12.5px] text-on-surface truncate cursor-grab active:cursor-grabbing touch-none"
-                        title={`Folder ${folder} (${folderPages.length} catatan) — seret untuk memindahkan`}
-                      >
-                        {folder}
-                      </button>
-                      <span className="font-code text-[10px] text-on-surface-variant">
-                        {folderPages.length}
-                      </span>
-                      <button
-                        type="button"
-                        title={`Tambah catatan di ${folder}`}
-                        onClick={() => {
-                          setTargetFolder(folder);
-                          setCollapsedFolders((p) => ({ ...p, [folder]: false }));
-                        }}
-                        className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      {onRenameFolder && (
-                        <button
-                          type="button"
-                          title={`Ubah nama folder ${folder}`}
-                          onClick={() => {
-                            setRenamingFolder(folder);
-                            setRenameDraft(folder);
-                          }}
-                          className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                      )}
-                      {onDeleteFolder && (
-                        <button
-                          type="button"
-                          title={`Hapus folder ${folder}`}
-                          onClick={() => onDeleteFolder(folder)}
-                          className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
-                    </>
-                  )}
                 </div>
+              );
+            };
 
-                {!isCollapsed && folderPages.length > 0 && (
-                  <div className="ml-3 pl-2 border-l border-outline flex flex-col gap-0.5">
-                    {folderPages.map((page) => {
-                      const isSelected = page.slug === currentSlug;
-                      const notePos =
-                        dropTarget?.kind === 'wiki' && dropTarget.slug === page.slug
-                          ? dropTarget.position
-                          : undefined;
-                      const isDraggingNote =
-                        draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
-                      return (
-                        <div
-                          key={page.slug}
-                          data-wiki-note-drop={page.slug}
-                          data-wiki-note-folder={folder}
-                          onPointerDown={(e) => {
-                            if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
-                            const bounds = e.currentTarget.getBoundingClientRect();
-                            gestureRef.current = {
-                              item: { kind: 'wiki', slug: page.slug, label: page.title },
-                              pointer: e.pointerId,
-                              x: e.clientX,
-                              y: e.clientY,
-                              startX: e.clientX,
-                              startY: e.clientY,
-                              offsetX: e.clientX - bounds.left,
-                              offsetY: e.clientY - bounds.top,
-                              width: bounds.width,
-                              active: false,
-                              frame: 0,
-                            };
-                          }}
-                          className={`relative ${isDraggingNote ? 'opacity-40' : ''}`}
-                        >
-                          {(notePos === 'before' || notePos === 'after') && (
-                            <span
-                              aria-hidden="true"
-                              className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
-                                notePos === 'before' ? 'top-0' : 'bottom-0'
-                              }`}
-                            />
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCreatedBanner(null);
-                              navigateToSlug(page.slug);
-                            }}
-                            className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-grab active:cursor-grabbing touch-none group ${
-                              isSelected
-                                ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                                : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="flex items-center gap-1 min-w-0">
-                                <GripVertical
-                                  className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span className="font-title text-[12.5px] truncate">
-                                  {page.title}
-                                </span>
-                              </span>
-                              {page.source === 'mcp' ? (
-                                <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
-                              ) : (
-                                <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
-                              )}
-                            </div>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {/* Root-level Notes */}
-          {rootPages.map((page) => {
-            const isSelected = page.slug === currentSlug;
-            const notePos =
-              dropTarget?.kind === 'wiki' && dropTarget.slug === page.slug
-                ? dropTarget.position
-                : undefined;
-            const isDraggingNote =
-              draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
-            return (
-              <div
-                key={page.slug}
-                data-wiki-note-drop={page.slug}
-                data-wiki-note-folder=""
-                onPointerDown={(e) => {
-                  if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
-                  const bounds = e.currentTarget.getBoundingClientRect();
-                  gestureRef.current = {
-                    item: { kind: 'wiki', slug: page.slug, label: page.title },
-                    pointer: e.pointerId,
-                    x: e.clientX,
-                    y: e.clientY,
-                    startX: e.clientX,
-                    startY: e.clientY,
-                    offsetX: e.clientX - bounds.left,
-                    offsetY: e.clientY - bounds.top,
-                    width: bounds.width,
-                    active: false,
-                    frame: 0,
-                  };
-                }}
-                className={`relative ${isDraggingNote ? 'opacity-40' : ''}`}
-              >
-                {(notePos === 'before' || notePos === 'after') && (
-                  <span
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
-                      notePos === 'before' ? 'top-0' : 'bottom-0'
-                    }`}
-                  />
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreatedBanner(null);
-                    navigateToSlug(page.slug);
-                  }}
-                  className={`w-full text-left rounded-md px-2.5 py-2 border transition-colors cursor-grab active:cursor-grabbing touch-none group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    isSelected
-                      ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                      : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                  }`}
+            const renderFolderNode = (node: FolderTreeNode<WikiPage>) => {
+              const folder = node.path;
+              const isCollapsed = Boolean(collapsedFolders[folder]);
+              const isRenaming = renamingFolder === folder;
+              const folderPosition =
+                dropTarget?.kind === 'folder' && dropTarget.folder === folder
+                  ? dropTarget.position
+                  : undefined;
+              const isDraggingThisFolder =
+                draggingItem?.kind === 'folder' && draggingItem.folder === folder;
+              return (
+                <div
+                  key={`folder:${folder}`}
+                  className={`flex flex-col gap-0.5 ${isDraggingThisFolder ? 'opacity-40' : ''}`}
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="flex items-center gap-1 min-w-0">
-                      <GripVertical
-                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
+                  <div
+                    data-wiki-folder-drop={folder}
+                    onPointerDown={(e) => {
+                      if (isRenaming || !onReorderFolder || !e.isPrimary || e.button !== 0) return;
+                      if ((e.target as Element).closest('button:not([data-folder-grip])')) return;
+                      const bounds = e.currentTarget.getBoundingClientRect();
+                      gestureRef.current = {
+                        item: { kind: 'folder', folder, label: node.name },
+                        pointer: e.pointerId,
+                        x: e.clientX,
+                        y: e.clientY,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        offsetX: e.clientX - bounds.left,
+                        offsetY: e.clientY - bounds.top,
+                        width: bounds.width,
+                        active: false,
+                        frame: 0,
+                      };
+                    }}
+                    style={{ paddingLeft: 4 + Math.min(node.depth, 5) * 12 }}
+                    className={`relative flex items-center gap-1 rounded-md pr-1.5 py-1 group transition-colors ${
+                      folderPosition === 'inside'
+                        ? 'bg-primary/15 outline outline-1 -outline-offset-1 outline-primary'
+                        : 'hover:bg-surface-container-low'
+                    }`}
+                  >
+                    {(folderPosition === 'before' || folderPosition === 'after') && (
+                      <span
                         aria-hidden="true"
-                      />
-                      <span className="font-title text-title-sm truncate">
-                        {page.title}
-                      </span>
-                    </span>
-                    {page.source === 'mcp' ? (
-                      <Cpu
-                        className="w-3 h-3 text-primary shrink-0"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <User
-                        className="w-3 h-3 text-on-surface-variant shrink-0"
-                        aria-hidden="true"
+                        className={`pointer-events-none absolute left-1.5 right-1.5 h-0.5 bg-primary rounded-full z-10 ${
+                          folderPosition === 'before' ? 'top-0' : 'bottom-0'
+                        }`}
                       />
                     )}
+                    <GripVertical
+                      className="w-3 h-3 text-on-surface-variant/45 group-hover:text-on-surface-variant shrink-0 cursor-grab active:cursor-grabbing"
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedFolders((prev) => ({
+                          ...prev,
+                          [folder]: !prev[folder],
+                        }))
+                      }
+                      className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                      aria-label={isCollapsed ? `Buka folder ${folder}` : `Tutup folder ${folder}`}
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    {isCollapsed ? (
+                      <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
+                    ) : (
+                      <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
+                    )}
+                    {isRenaming ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const next = normalizeFolderPath(renameDraft);
+                          if (next && next !== folder) {
+                            onRenameFolder?.(folder, next);
+                            if (targetFolder === folder) setTargetFolder(next);
+                          }
+                          setRenamingFolder(null);
+                        }}
+                        className="flex-1 flex items-center gap-1 min-w-0"
+                      >
+                        <input
+                          type="text"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          className="flex-1 min-w-0 rounded bg-surface-container-low border border-primary px-1.5 py-0.5 text-[12px] text-on-surface"
+                          autoFocus
+                        />
+                        <button type="submit" className="text-success cursor-pointer" aria-label="Simpan nama folder">
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button type="button" onClick={() => setRenamingFolder(null)} className="text-on-surface-variant cursor-pointer" aria-label="Batal">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          data-folder-grip="true"
+                          onClick={() => setTargetFolder(folder)}
+                          className="flex-1 text-left font-title text-[12.5px] text-on-surface truncate cursor-grab active:cursor-grabbing touch-none"
+                          title={`Folder ${folder} (${node.totalCount} catatan) — seret untuk mengurutkan atau memindahkan ke folder lain`}
+                        >
+                          {node.name}
+                        </button>
+                        <span className="font-code text-[10px] text-on-surface-variant">
+                          {node.totalCount}
+                        </span>
+                        <button
+                          type="button"
+                          title={`Tambah catatan di ${folder}`}
+                          onClick={() => {
+                            setTargetFolder(folder);
+                            expandFolderAncestors(folder);
+                            document.getElementById('new-wiki-title')?.focus();
+                          }}
+                          className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        {onCreateFolder && (
+                          <button
+                            type="button"
+                            title={`Buat subfolder di dalam ${folder}`}
+                            aria-label={`Buat subfolder di dalam ${folder}`}
+                            onClick={() => {
+                              setNewFolderParent(folder);
+                              setShowNewFolder(true);
+                            }}
+                            className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
+                          >
+                            <FolderPlus className="w-3 h-3" />
+                          </button>
+                        )}
+                        {onRenameFolder && (
+                          <button
+                            type="button"
+                            title={`Ubah nama folder ${folder}`}
+                            onClick={() => {
+                              setRenamingFolder(folder);
+                              setRenameDraft(folder);
+                            }}
+                            className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                        {onDeleteFolder && (
+                          <button
+                            type="button"
+                            title={`Hapus folder ${folder} beserta catatannya`}
+                            onClick={() => {
+                              if (targetFolder === folder || targetFolder.startsWith(`${folder}/`)) {
+                                setTargetFolder('');
+                              }
+                              onDeleteFolder(folder);
+                            }}
+                            className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
-                  {page.tags.length > 0 && (
-                    <p className="font-code text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
-                      {page.tags.map((t) => `#${t}`).join(' ')}
-                    </p>
+
+                  {!isCollapsed && (
+                    <div className="flex flex-col gap-0.5">
+                      {node.children.map((child) => renderFolderNode(child))}
+                      {node.directItems.length > 0 && (
+                        <div
+                          style={{ marginLeft: 12 + Math.min(node.depth, 5) * 12 }}
+                          className="pl-2 border-l border-outline flex flex-col gap-0.5"
+                        >
+                          {node.directItems.map((page) => renderNoteRow(page, folder, false))}
+                        </div>
+                      )}
+                    </div>
                   )}
-                </button>
-              </div>
+                </div>
+              );
+            };
+
+            return (
+              <>
+                {folderTree.map((rootNode) => renderFolderNode(rootNode))}
+                {rootPages.map((page) => renderNoteRow(page, '', true))}
+              </>
             );
-          })}
+          })()}
 
           {/* Sticky Root Dropzone & Portal Floating Ghost (PostDove-style) */}
           {draggingItem && (
@@ -1115,7 +1139,9 @@ export function WikiView({
                     : 'border-outline-variant text-on-surface-variant'
                 }`}
               >
-                Lepas di sini untuk memindahkan ke Root (Tanpa Folder)
+                {draggingItem.kind === 'folder'
+                  ? 'Lepas di sini untuk memindahkan folder ke level atas (Root)'
+                  : 'Lepas di sini untuk memindahkan ke Root (Tanpa Folder)'}
               </div>
               {createPortal(
                 <div
@@ -1213,6 +1239,7 @@ export function WikiView({
                       slug: currentPage.slug,
                       title: e.target.value,
                       content: currentPage.content,
+                      folder: currentPage.folder,
                       tags: currentPage.tags,
                     })
                   }
@@ -1258,7 +1285,12 @@ export function WikiView({
                 <button
                   type="button"
                   onClick={() => {
-                    const copyTitle = `${currentPage.title} (Salinan)`;
+                    let copyTitle = `${currentPage.title} (Salinan)`;
+                    let n = 2;
+                    while (wikis.some((w) => w.slug === slugify(copyTitle))) {
+                      copyTitle = `${currentPage.title} (Salinan ${n})`;
+                      n += 1;
+                    }
                     const newSlug = onUpsertWiki({
                       title: copyTitle,
                       content: currentPage.content,
@@ -1464,6 +1496,7 @@ export function WikiView({
                         slug: currentPage.slug,
                         title: currentPage.title,
                         content: val,
+                        folder: currentPage.folder,
                         tags: currentPage.tags,
                       });
                       setSuggest(
@@ -1569,6 +1602,7 @@ export function WikiView({
                                         currentPage.content,
                                         item.lineIndex,
                                       ),
+                                      folder: currentPage.folder,
                                       tags: currentPage.tags,
                                     });
                                   }}
