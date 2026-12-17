@@ -134,7 +134,7 @@ export function TopBar({
             <span className="sr-only-live">Flowmingo</span>
             <span
               aria-hidden="true"
-              className="hidden sm:inline font-headline text-headline-md text-on-surface tracking-tight"
+              className="hidden xl:inline font-headline text-headline-md text-on-surface tracking-tight"
             >
               lowmingo
             </span>
@@ -149,7 +149,7 @@ export function TopBar({
               onClick={() => setProjectMenuOpen((o) => !o)}
               title="Ganti, buat, atau ubah nama proyek"
               disabled={!onCreateProject}
-              className="inline-flex items-center gap-1.5 h-9 max-w-[220px] px-3 rounded-md border border-outline-variant bg-surface-container text-on-surface font-label text-label-md hover:border-primary/60 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="inline-flex items-center gap-1.5 h-9 max-w-[150px] xl:max-w-[220px] px-3 rounded-md border border-outline-variant bg-surface-container text-on-surface font-label text-label-md hover:border-primary/60 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <FolderKanban className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
               <span className="truncate">{projectName}</span>
@@ -295,7 +295,7 @@ export function TopBar({
         </div>
 
         {/* 5-Tab Navigation (wraps cleanly on narrow desktop, single row on lg+) */}
-        <nav aria-label="Navigasi utama Flowmingo" className="order-3 lg:order-2 w-full lg:w-auto min-w-0">
+        <nav aria-label="Navigasi utama Flowmingo" className="order-3 lg:order-2 w-full lg:w-auto min-w-0 lg:shrink-0">
           <div
             role="tablist"
             className="flex items-center justify-center lg:justify-start gap-0.5 rounded-full bg-surface-container border border-outline p-1"
@@ -319,7 +319,7 @@ export function TopBar({
                   <span>{label}</span>
                   {id === 'features' && (
                     <span
-                      className={`hidden sm:inline px-1.5 py-0.2 rounded-full font-code text-[10px] ${
+                      className={`hidden xl:inline px-1.5 py-0.2 rounded-full font-code text-[10px] ${
                         isSelected
                           ? 'bg-on-primary/15 text-on-primary'
                           : 'bg-surface-container-high text-on-surface-variant'
@@ -330,7 +330,7 @@ export function TopBar({
                   )}
                   {id === 'skills' && skillCount > 0 && (
                     <span
-                      className={`hidden sm:inline px-1.5 py-0.2 rounded-full font-code text-[10px] ${
+                      className={`hidden xl:inline px-1.5 py-0.2 rounded-full font-code text-[10px] ${
                         isSelected
                           ? 'bg-on-primary/15 text-on-primary'
                           : 'bg-surface-container-high text-on-surface-variant'
@@ -383,7 +383,9 @@ export function TopBar({
                   mcpStatus.running ? 'bg-success' : 'bg-primary'
                 }`}
               />
-              <span>MCP :{mcpStatus.port}</span>
+              <span>
+                <span className="hidden xl:inline">MCP </span>:{mcpStatus.port}
+              </span>
             </button>
           </div>
 

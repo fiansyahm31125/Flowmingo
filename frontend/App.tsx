@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { AlertTriangle, KeyRound, RefreshCw, UploadCloud, X } from 'lucide-react';
 import { AppearanceModal } from './components/AppearanceModal';
 import { CommandPalette } from './components/CommandPalette';
 import { FeaturesView } from './components/FeaturesView';
+// Secondary tabs load on first open, keeping startup parse small.
+const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
+const WikiView = lazy(() => import('./components/WikiView').then((m) => ({ default: m.WikiView })));
+const SkillsView = lazy(() => import('./components/SkillsView').then((m) => ({ default: m.SkillsView })));
+const McpConnectView = lazy(() =>
+  import('./components/McpConnectView').then((m) => ({ default: m.McpConnectView })),
+);
 import { FlamingoLogo } from './components/FlamingoLogo';
-import { GraphView } from './components/GraphView';
-import { McpConnectView } from './components/McpConnectView';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
-import { SkillsView } from './components/SkillsView';
 import { TopBar } from './components/TopBar';
 import { type AppUpdateState, UpdateDialog, useAppUpdate } from './components/UpdateNotice';
 import { WikiShareModal } from './components/WikiShareModal';
-import { WikiView } from './components/WikiView';
 import { WindowTitleControls } from './components/WindowTitleControls';
 import type {
   ActiveTab,
@@ -185,9 +188,13 @@ export default function App({
     };
   }, [initialWorkspace, initialAuthMode]);
 
+  // Debounced: serializing the whole workspace on every keystroke made typing laggy.
   useEffect(() => {
     if (!hydrated) return;
-    void savePersistedState(state);
+    const timer = window.setTimeout(() => {
+      void savePersistedState(state);
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [state, hydrated]);
 
   const performDriveSave = useCallback(
@@ -219,8 +226,7 @@ export default function App({
 
   useEffect(() => {
     if (!hydrated || authMode !== 'drive' || !driveSession) return;
-    const serialized = JSON.stringify(state);
-    if (serialized === lastSavedDigestRef.current) return;
+    // performDriveSave skips unchanged snapshots, so no per-keystroke stringify here.
     const timer = window.setTimeout(() => {
       void performDriveSave(false);
     }, 1200);
@@ -1542,6 +1548,7 @@ export default function App({
           />
         )}
 
+        <Suspense fallback={<div className="p-gutter-lg font-body text-body-sm text-on-surface-variant">Memuat…</div>}>
         {activeTab === 'graph' && (
           <GraphView
             features={state.features}
@@ -1629,6 +1636,7 @@ export default function App({
             onAnnounce={announce}
           />
         )}
+        </Suspense>
       </main>
 
       {oauthModalOpen && (

@@ -75,7 +75,9 @@ export async function restoreSavedSession(): Promise<RestoredAuthSession | null>
     } catch {
       savedMode = null;
     }
-    if (!isWebMirror && savedMode !== 'local') {
+    // Local mode is removed for users; only the Web Mode mirror (which shares the
+    // desktop workspace) and dev builds open without Google Drive sign-in.
+    if (!isWebMirror && !(import.meta.env.DEV && savedMode === 'local')) {
       return null;
     }
     const loaded = await loadPersistedState();
@@ -97,15 +99,12 @@ export async function restoreSavedSession(): Promise<RestoredAuthSession | null>
     return null;
   }
 
-  const local = await loadPersistedState();
+  // Former local-mode users go back to the sign-in screen; their local
+  // workspace is migrated to Drive on sign-in (resolveInitialDriveWorkspace).
   if (restored.mode === 'local') {
-    return {
-      mode: 'local',
-      workspace: local ?? createInitialState(),
-      profile: null,
-      driveConnected: false,
-    };
+    return null;
   }
+  const local = await loadPersistedState();
 
   // mode === 'drive'
   if (restored.tokenRevoked) {

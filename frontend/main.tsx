@@ -10,6 +10,7 @@ import '@fontsource/source-code-pro/latin-500.css';
 import '@fontsource/source-code-pro/latin-600.css';
 import './index.css';
 import App from './App';
+import { LoadingScreen } from './components/LoadingScreen';
 import { SignInView } from './components/SignInView';
 import { UpdateDialog, useAppUpdate } from './components/UpdateNotice';
 import type {
@@ -126,11 +127,7 @@ function FlowmingoShell() {
   }
 
   if (restoring) {
-    return (
-      <div className="h-screen flex items-center justify-center bg-surface text-on-surface-variant font-body text-body-sm">
-        Memuat workspace Flowmingo…
-      </div>
-    );
+    return <LoadingScreen message="Memuat workspace…" />;
   }
 
   if (!session) {

@@ -21,7 +21,8 @@ interface SignInViewProps {
   error: string;
   updater: AppUpdateState;
   onSignInDrive: () => Promise<void>;
-  onContinueLocal: () => Promise<void>;
+  /** Dev-only escape hatch; local mode is not offered to users. */
+  onContinueLocal?: () => Promise<void>;
 }
 
 export function SignInView({
@@ -218,7 +219,7 @@ export function SignInView({
               <code className="font-code text-on-surface">
                 VITE_FLOWMINGO_GOOGLE_WEB_CLIENT_ID
               </code>
-              ). Anda tetap dapat memakai Mode Lokal di bawah.
+              ). Masuk Google belum tersedia di build web ini.
             </p>
           )}
 
@@ -301,22 +302,24 @@ export function SignInView({
             </p>
           )}
 
-          {/* Local Offline Fallback Divider */}
+          {/* Dev-only local fallback (not shipped to users) */}
+          {import.meta.env.DEV && onContinueLocal && (
           <div className="pt-gutter-sm border-t border-outline flex flex-col gap-gutter-sm">
             <button
               id="local-offline-btn"
               type="button"
               disabled={busy}
-              onClick={() => void onContinueLocal()}
+              onClick={() => void onContinueLocal?.()}
               className="w-full inline-flex items-center justify-center gap-2 px-gutter-md py-2 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-md hover:border-primary/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change cursor-pointer disabled:opacity-50"
             >
               <HardDrive className="w-4 h-4" aria-hidden="true" />
               <span>Lanjut Mode Lokal (Offline)</span>
             </button>
             <p className="font-body text-body-sm text-on-surface-variant text-center">
-              Workspace tetap tersimpan lokal dan dapat dihubungkan ke Google Drive kapan saja lewat menu akun.
+              Khusus build pengembangan.
             </p>
           </div>
+          )}
         </section>
       </main>
 

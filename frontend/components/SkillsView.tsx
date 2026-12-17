@@ -40,7 +40,10 @@ import {
 } from '../utils/folders';
 import { slugify } from '../utils/graph';
 
-const DEFAULT_SKILL_GROUPS = ['UI', 'Develop', 'Testing', 'Docs', 'DevOps', 'Umum'];
+const DEFAULT_SKILL_GROUPS = ['UI', 'Develop', 'Testing', 'Docs', 'DevOps'];
+/** Internal value for skills without a folder; shown at the tree root. */
+const NO_FOLDER = 'Umum';
+const groupLabel = (grp: string) => (grp === NO_FOLDER ? 'Tanpa folder' : grp);
 
 interface SkillsViewProps {
   workspaceState: FlowmingoWorkspaceState;
@@ -140,6 +143,10 @@ export function SkillsView({
         skills.map((s) => normalizeFolderPath(s.category) || 'Umum'),
       ),
     [skillCategories, skills],
+  );
+  const groupOptions = useMemo(
+    () => [NO_FOLDER, ...allGroups.filter((g) => g !== NO_FOLDER)],
+    [allGroups],
   );
 
   function expandCategoryAncestors(category?: string | null) {
@@ -550,14 +557,14 @@ export function SkillsView({
             className="flex-1 min-w-0 rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-label text-label-sm text-on-surface"
           >
             <option value="semua">Semua Grup ({skills.length})</option>
-            {allGroups.map((grp) => {
+            {groupOptions.map((grp) => {
               const count = skills.filter((s) => {
                 const cat = normalizeFolderPath(s.category) || 'Umum';
                 return cat === grp || cat.startsWith(`${grp}/`);
               }).length;
               return (
                 <option key={grp} value={grp}>
-                  {grp} ({count})
+                  {groupLabel(grp)} ({count})
                 </option>
               );
             })}
@@ -592,9 +599,9 @@ export function SkillsView({
             onChange={(e) => setNewCategory(e.target.value)}
             className="w-full rounded-md bg-surface-container-low border border-outline px-2 py-1 font-label text-[11px] text-on-surface-variant"
           >
-            {allGroups.map((grp) => (
+            {groupOptions.map((grp) => (
               <option key={grp} value={grp}>
-                Grup: {grp}
+                Grup: {groupLabel(grp)}
               </option>
             ))}
           </select>
@@ -639,6 +646,84 @@ export function SkillsView({
           className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1 pr-1 select-none"
         >
           {(() => {
+            const renderSkillItem = (sk: SkillItem, folderName: string) => {
+                            const active = sk.id === currentId;
+                            const skillPos =
+                              dropTarget?.kind === 'skill' && dropTarget.id === sk.id
+                                ? dropTarget.position
+                                : undefined;
+                            const isDraggingSkill =
+                              draggingItem?.kind === 'skill' && draggingItem.id === sk.id;
+                            return (
+                              <div
+                                key={sk.id}
+                                data-skill-item-drop={sk.id}
+                                data-skill-item-folder={folderName}
+                                onPointerDown={(e) => {
+                                  if (!onMoveSkill || !e.isPrimary || e.button !== 0) return;
+                                  const bounds = e.currentTarget.getBoundingClientRect();
+                                  gestureRef.current = {
+                                    item: { kind: 'skill', id: sk.id, label: sk.name },
+                                    pointer: e.pointerId,
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    startX: e.clientX,
+                                    startY: e.clientY,
+                                    offsetX: e.clientX - bounds.left,
+                                    offsetY: e.clientY - bounds.top,
+                                    width: bounds.width,
+                                    active: false,
+                                    frame: 0,
+                                  };
+                                }}
+                                className={`relative ${isDraggingSkill ? 'opacity-40' : ''}`}
+                              >
+                                {(skillPos === 'before' || skillPos === 'after') && (
+                                  <span
+                                    aria-hidden="true"
+                                    className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
+                                      skillPos === 'before' ? 'top-0' : 'bottom-0'
+                                    }`}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedId(sk.id);
+                                    setExportNote('');
+                                  }}
+                                  className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-grab active:cursor-grabbing touch-none group ${
+                                    active
+                                      ? 'bg-surface-container-high border-primary/70 text-on-surface'
+                                      : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="flex items-center gap-1 min-w-0">
+                                      <GripVertical
+                                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="font-code text-label-sm truncate">
+                                        {sk.name}
+                                      </span>
+                                    </span>
+                                    {sk.source === 'mcp' ? (
+                                      <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
+                                    )}
+                                  </div>
+                                  {sk.linkedModules.length > 0 && (
+                                    <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
+                                      Modul: {sk.linkedModules.join(', ')}
+                                    </p>
+                                  )}
+                                </button>
+                              </div>
+                            );
+            };
+
             const renderFolderNode = (node: FolderTreeNode<SkillItem>) => {
               const groupName = node.path;
               const isCollapsed = Boolean(collapsedGroups[groupName]);
@@ -853,83 +938,7 @@ export function SkillsView({
                           style={{ marginLeft: 12 + Math.min(node.depth, 5) * 12 }}
                           className="pl-2 border-l border-outline flex flex-col gap-0.5"
                         >
-                          {node.directItems.map((sk) => {
-                            const active = sk.id === currentId;
-                            const skillPos =
-                              dropTarget?.kind === 'skill' && dropTarget.id === sk.id
-                                ? dropTarget.position
-                                : undefined;
-                            const isDraggingSkill =
-                              draggingItem?.kind === 'skill' && draggingItem.id === sk.id;
-                            return (
-                              <div
-                                key={sk.id}
-                                data-skill-item-drop={sk.id}
-                                data-skill-item-folder={groupName}
-                                onPointerDown={(e) => {
-                                  if (!onMoveSkill || !e.isPrimary || e.button !== 0) return;
-                                  const bounds = e.currentTarget.getBoundingClientRect();
-                                  gestureRef.current = {
-                                    item: { kind: 'skill', id: sk.id, label: sk.name },
-                                    pointer: e.pointerId,
-                                    x: e.clientX,
-                                    y: e.clientY,
-                                    startX: e.clientX,
-                                    startY: e.clientY,
-                                    offsetX: e.clientX - bounds.left,
-                                    offsetY: e.clientY - bounds.top,
-                                    width: bounds.width,
-                                    active: false,
-                                    frame: 0,
-                                  };
-                                }}
-                                className={`relative ${isDraggingSkill ? 'opacity-40' : ''}`}
-                              >
-                                {(skillPos === 'before' || skillPos === 'after') && (
-                                  <span
-                                    aria-hidden="true"
-                                    className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
-                                      skillPos === 'before' ? 'top-0' : 'bottom-0'
-                                    }`}
-                                  />
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedId(sk.id);
-                                    setExportNote('');
-                                  }}
-                                  className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-grab active:cursor-grabbing touch-none group ${
-                                    active
-                                      ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                                      : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <span className="flex items-center gap-1 min-w-0">
-                                      <GripVertical
-                                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
-                                        aria-hidden="true"
-                                      />
-                                      <span className="font-code text-label-sm truncate">
-                                        {sk.name}
-                                      </span>
-                                    </span>
-                                    {sk.source === 'mcp' ? (
-                                      <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
-                                    ) : (
-                                      <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
-                                    )}
-                                  </div>
-                                  {sk.linkedModules.length > 0 && (
-                                    <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
-                                      Modul: {sk.linkedModules.join(', ')}
-                                    </p>
-                                  )}
-                                </button>
-                              </div>
-                            );
-                          })}
+                          {node.directItems.map((sk) => renderSkillItem(sk, groupName))}
                         </div>
                       )}
                     </div>
@@ -938,7 +947,20 @@ export function SkillsView({
               );
             };
 
-            return folderTree.map((rootNode) => renderFolderNode(rootNode));
+            const noFolderNode = folderTree.find((n) => n.path === NO_FOLDER);
+            return (
+              <>
+                {folderTree
+                  .filter((n) => n.path !== NO_FOLDER)
+                  .map((rootNode) => renderFolderNode(rootNode))}
+                {noFolderNode?.children.map((child) => renderFolderNode(child))}
+                {noFolderNode && noFolderNode.directItems.length > 0 && (
+                  <div className="flex flex-col gap-0.5 mt-0.5">
+                    {noFolderNode.directItems.map((sk) => renderSkillItem(sk, NO_FOLDER))}
+                  </div>
+                )}
+              </>
+            );
           })()}
 
           {/* Sticky Root Dropzone & Portal Floating Ghost (PostDove-style) */}
@@ -954,7 +976,7 @@ export function SkillsView({
               >
                 {draggingItem.kind === 'folder'
                   ? 'Lepas di sini untuk memindahkan folder ke level atas (Root)'
-                  : 'Lepas di sini untuk memindahkan skill ke Umum'}
+                  : 'Lepas di sini untuk mengeluarkan skill dari folder'}
               </div>
               {createPortal(
                 <div
@@ -999,7 +1021,7 @@ export function SkillsView({
         ) : (
           <>
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-gutter-sm border-b border-outline">
-              <div className="flex items-center gap-1.5 flex-1 min-w-[240px]">
+              <div className="flex items-center gap-1.5 flex-1 min-w-[min(100%,380px)]">
                 <button
                   type="button"
                   aria-label={sidebarOpen ? 'Sembunyikan katalog skill' : 'Tampilkan katalog skill'}
@@ -1025,7 +1047,7 @@ export function SkillsView({
                     className="w-full bg-transparent font-code text-headline-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded px-1"
                   />
                   <p className="px-1 font-body text-body-sm text-on-surface-variant truncate">
-                    {currentSkill.category ?? 'Umum'}
+                    {groupLabel(normalizeFolderPath(currentSkill.category) || NO_FOLDER)}
                     {currentSkill.linkedModules.length > 0
                       ? ` · modul ${currentSkill.linkedModules.join(', ')}`
                       : ''}
@@ -1186,9 +1208,9 @@ export function SkillsView({
                       }
                       className="w-full rounded-md bg-surface-container-low border border-outline px-2.5 py-1.5 font-label text-body-sm text-on-surface"
                     >
-                      {allGroups.map((grp) => (
+                      {groupOptions.map((grp) => (
                         <option key={grp} value={grp}>
-                          {grp}
+                          {groupLabel(grp)}
                         </option>
                       ))}
                     </select>

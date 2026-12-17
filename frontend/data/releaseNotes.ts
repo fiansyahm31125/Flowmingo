@@ -22,6 +22,21 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.27',
+    title: 'Lebih ringan, splash baru, dan Skill tanpa folder',
+    date: '2026-12-17',
+    summary:
+      'Aplikasi terasa lebih ringan saat mengetik dan membuka, layar memuat kini bermerek, skill tanpa folder tampil langsung di root Skill Hub, dan masuk kini lewat Google Drive saja.',
+    items: [
+      { category: 'improved', text: 'Penyimpanan workspace diberi jeda singkat sehingga mengetik di Skill, Wiki, dan Fitur tidak lagi menyimpan seluruh workspace di setiap ketikan.' },
+      { category: 'improved', text: 'Tab Graph, Wiki, Skills, dan MCP dimuat saat pertama dibuka sehingga aplikasi lebih cepat terbuka.' },
+      { category: 'new', text: 'Layar memuat baru dengan logo Flowmingo dan indikator progres, tampil sejak jendela pertama kali terbuka.' },
+      { category: 'improved', text: 'Folder "Umum" di Skill Hub dihapus: skill tanpa folder kini tampil langsung di root dan berlabel "Tanpa folder".' },
+      { category: 'fixed', text: 'Bilah atas tidak lagi terpotong keluar garis pada jendela yang lebih sempit.' },
+      { category: 'improved', text: 'Mode Lokal (Offline) dihapus dari layar masuk; workspace lokal yang ada otomatis dibawa ke Google Drive saat masuk.' },
+    ],
+  },
+  {
     version: '0.1.26',
     title: 'Sesi Login Persisten (Tidak Minta Login Tiap Buka) & Auto-Refresh Token Google Drive',
     date: '2026-12-17',

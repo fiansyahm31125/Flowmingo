@@ -112,7 +112,7 @@ describe('driveAuth helpers', () => {
     expect(restored?.driveError).toContain('koneksi internet');
   });
 
-  it('restores local mode without prompting login again when previously continued locally', async () => {
+  it('sends former local-mode users back to Google Drive sign-in (local mode removed)', async () => {
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
     mockInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'google_restore_session') {
@@ -125,7 +125,6 @@ describe('driveAuth helpers', () => {
     });
 
     const restored = await restoreSavedSession();
-    expect(restored?.mode).toBe('local');
-    expect(restored?.workspace.projectName).toBe('Local Project');
+    expect(restored).toBeNull();
   });
 });

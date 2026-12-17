@@ -116,7 +116,7 @@ export function WebModeControl({ variant = 'standalone' }: { variant?: 'standalo
         }`}
       >
         <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden sm:inline">Web</span>
+        <span className={grouped ? 'hidden xl:inline' : 'hidden sm:inline'}>Web</span>
         <span
           className={`w-1.5 h-1.5 rounded-full ${
             status.enabled ? 'bg-success' : 'bg-on-surface-variant/50'
