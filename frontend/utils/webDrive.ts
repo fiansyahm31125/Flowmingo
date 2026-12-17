@@ -99,7 +99,12 @@ function authorize(prompt = 'select_account'): Promise<string> {
   });
 }
 
-async function driveFetch(token: string, url: string, options?: RequestInit) {
+async function driveFetch(
+  token: string,
+  url: string,
+  options?: RequestInit,
+  allowSilentRefresh = true,
+): Promise<Response> {
   const headers = new Headers(options?.headers);
   headers.set('Authorization', `Bearer ${token}`);
   const response = await fetch(url, {
@@ -108,6 +113,15 @@ async function driveFetch(token: string, url: string, options?: RequestInit) {
     redirect: 'error',
   });
   if (response.status === 401) {
+    if (allowSilentRefresh && session && oauth && clientId) {
+      try {
+        const freshToken = await authorize('');
+        session.token = freshToken;
+        return await driveFetch(freshToken, url, options, false);
+      } catch {
+        // Fall through to normal expiry message
+      }
+    }
     throw new Error('Sesi Google Drive kedaluwarsa. Silakan masuk ulang.');
   }
   if (response.status === 412) {

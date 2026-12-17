@@ -999,6 +999,8 @@ fn main() {
             drive::google_oauth_status,
             drive::google_save_oauth_config,
             drive::google_login,
+            drive::google_restore_session,
+            drive::google_set_local_mode,
             drive::google_profile,
             drive::google_drive_connected,
             drive::google_logout,

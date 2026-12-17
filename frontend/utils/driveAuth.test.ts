@@ -1,10 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInitialState } from './flowmingo';
 import {
   isDriveConflictError,
   parseDriveLinkId,
   resolveInitialDriveWorkspace,
+  restoreSavedSession,
 } from './driveAuth';
+
+const mockInvoke = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => mockInvoke(...args),
+}));
+
+afterEach(() => {
+  mockInvoke.mockReset();
+  vi.unstubAllGlobals();
+});
 
 describe('driveAuth helpers', () => {
   it('uses remote Drive workspace when present without initial re-upload', () => {
@@ -62,5 +73,59 @@ describe('driveAuth helpers', () => {
       '1AbCdEfGhIjKlMnOpQrStUvWxYz',
     );
     expect(parseDriveLinkId('https://example.com/file/12345678')).toBeNull();
+  });
+
+  it('restores saved Drive session cleanly and falls back offline without forcing logout', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    const profile = {
+      sub: 'sub-1',
+      name: 'User',
+      email: 'user@example.com',
+      emailVerified: true,
+      picture: null,
+    };
+
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'google_restore_session') {
+        return {
+          mode: 'drive',
+          profile,
+          hasRefreshToken: true,
+          tokenRevoked: false,
+        };
+      }
+      if (cmd === 'load_state') {
+        return { ...createInitialState(), projectName: 'Offline Cache' };
+      }
+      if (cmd === 'drive_load_workspace') {
+        throw new Error('Gagal menyegarkan sesi Google Drive (periksa koneksi internet).');
+      }
+      return null;
+    });
+
+    const restored = await restoreSavedSession();
+    expect(restored).not.toBeNull();
+    expect(restored?.mode).toBe('drive');
+    expect(restored?.profile?.email).toBe('user@example.com');
+    expect(restored?.driveConnected).toBe(true);
+    expect(restored?.workspace.projectName).toBe('Offline Cache');
+    expect(restored?.driveError).toContain('koneksi internet');
+  });
+
+  it('restores local mode without prompting login again when previously continued locally', async () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'google_restore_session') {
+        return { mode: 'local', profile: null, hasRefreshToken: false, tokenRevoked: false };
+      }
+      if (cmd === 'load_state') {
+        return { ...createInitialState(), projectName: 'Local Project' };
+      }
+      return null;
+    });
+
+    const restored = await restoreSavedSession();
+    expect(restored?.mode).toBe('local');
+    expect(restored?.workspace.projectName).toBe('Local Project');
   });
 });

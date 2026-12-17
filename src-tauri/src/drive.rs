@@ -10,7 +10,7 @@ use std::{
     net::Ipv4Addr,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
@@ -59,39 +59,69 @@ struct LocalOAuthConfig {
     client_secret: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedGoogleSession {
+    mode: String,
+    #[serde(default)]
+    profile: Option<GoogleProfile>,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    expires_at_epoch: Option<u64>,
+    #[serde(default)]
+    shared_access: bool,
+}
+
 #[derive(Default)]
 pub struct GoogleLogin {
     signing_in: Mutex<()>,
+    refreshing: Mutex<()>,
     drive: Mutex<Option<DriveSession>>,
     profile: Mutex<Option<GoogleProfile>>,
 }
 
+#[derive(Clone)]
 struct DriveSession {
     token: String,
     refresh_token: Option<String>,
-    expires: Instant,
+    expires_at_epoch: u64,
+    shared_access: bool,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl DriveSession {
-    fn from_token(token: &Value, access: &str, prior_refresh: Option<String>) -> Self {
+    fn from_token(
+        token: &Value,
+        access: &str,
+        prior_refresh: Option<String>,
+        shared_access: bool,
+    ) -> Self {
         let refresh_token = token["refresh_token"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .or(prior_refresh);
+        let ttl = token["expires_in"].as_u64().unwrap_or(3600).clamp(1, 7200);
         Self {
             token: access.to_owned(),
             refresh_token,
-            expires: Instant::now()
-                + Duration::from_secs(
-                    token["expires_in"]
-                        .as_u64()
-                        .unwrap_or(3600)
-                        .clamp(1, 3600)
-                        .saturating_sub(15),
-                ),
+            expires_at_epoch: now_unix_secs().saturating_add(ttl),
+            shared_access,
         }
+    }
+
+    fn is_usable(&self) -> bool {
+        !self.token.is_empty() && now_unix_secs().saturating_add(120) < self.expires_at_epoch
     }
 }
 
@@ -198,6 +228,45 @@ fn oauth_config_path(app: &AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .map(|dir| dir.join("google_oauth_config.json"))
         .map_err(|e| e.to_string())
+}
+
+fn session_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("google_session.json"))
+        .map_err(|e| e.to_string())
+}
+
+fn load_persisted_session(app: &AppHandle) -> Option<PersistedGoogleSession> {
+    let path = session_path(app).ok()?;
+    let bytes = fs::read(path).ok()?;
+    serde_json::from_slice::<PersistedGoogleSession>(&bytes).ok()
+}
+
+fn save_persisted_session(
+    app: &AppHandle,
+    mode: &str,
+    profile: Option<&GoogleProfile>,
+    drive: Option<&DriveSession>,
+) {
+    let Ok(path) = session_path(app) else {
+        return;
+    };
+    let payload = PersistedGoogleSession {
+        mode: mode.to_owned(),
+        profile: profile.cloned(),
+        refresh_token: drive.and_then(|d| d.refresh_token.clone()),
+        access_token: drive.map(|d| d.token.clone()).filter(|t| !t.is_empty()),
+        expires_at_epoch: drive.map(|d| d.expires_at_epoch),
+        shared_access: drive.is_some_and(|d| d.shared_access),
+    };
+    let _ = crate::write_json_atomic(&path, &payload);
+}
+
+fn clear_persisted_session(app: &AppHandle) {
+    if let Ok(path) = session_path(app) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 pub(crate) fn mask_client_id(raw: &str) -> String {
@@ -366,7 +435,7 @@ async fn google_authorize(app: &AppHandle, scope: &str, force_consent: bool) -> 
         (
             "prompt",
             if force_consent {
-                "consent"
+                "select_account consent"
             } else {
                 "select_account"
             },
@@ -398,20 +467,73 @@ async fn google_authorize(app: &AppHandle, scope: &str, force_consent: bool) -> 
 }
 
 impl GoogleLogin {
+    async fn hydrate_from_disk_if_empty(&self, app: &AppHandle) {
+        if self.drive.lock().await.is_some() && self.profile.lock().await.is_some() {
+            return;
+        }
+        let Some(saved) = load_persisted_session(app) else {
+            return;
+        };
+        if saved.mode != "drive" {
+            return;
+        }
+        if let Some(prof) = saved.profile {
+            let mut pguard = self.profile.lock().await;
+            if pguard.is_none() {
+                *pguard = Some(prof);
+            }
+        }
+        let mut dguard = self.drive.lock().await;
+        if dguard.is_none()
+            && (saved.refresh_token.is_some()
+                || saved.access_token.as_ref().is_some_and(|t| !t.is_empty()))
+        {
+            *dguard = Some(DriveSession {
+                token: saved.access_token.unwrap_or_default(),
+                refresh_token: saved.refresh_token,
+                expires_at_epoch: saved.expires_at_epoch.unwrap_or(0),
+                shared_access: saved.shared_access,
+            });
+        }
+    }
+
     pub(crate) async fn drive_token(&self, app: &AppHandle) -> Result<String, String> {
-        let refresh = {
+        self.drive_token_inner(app, false).await
+    }
+
+    pub(crate) async fn drive_force_refresh_token(&self, app: &AppHandle) -> Result<String, String> {
+        self.drive_token_inner(app, true).await
+    }
+
+    async fn drive_token_inner(&self, app: &AppHandle, force: bool) -> Result<String, String> {
+        self.hydrate_from_disk_if_empty(app).await;
+        if !force {
+            let guard = self.drive.lock().await;
+            if let Some(session) = guard.as_ref() {
+                if session.is_usable() {
+                    return Ok(session.token.clone());
+                }
+            } else {
+                return Err("Hubungkan akun Google Drive terlebih dahulu.".into());
+            }
+        }
+
+        let _refresh_guard = self.refreshing.lock().await;
+        self.hydrate_from_disk_if_empty(app).await;
+
+        let (refresh, shared_access) = {
             let guard = self.drive.lock().await;
             let Some(session) = guard.as_ref() else {
                 return Err("Hubungkan akun Google Drive terlebih dahulu.".into());
             };
-            if session.expires > Instant::now() {
+            if !force && session.is_usable() {
                 return Ok(session.token.clone());
             }
-            session.refresh_token.clone()
+            (session.refresh_token.clone(), session.shared_access)
         };
 
         let Some(refresh_token) = refresh else {
-            return Err("Sesi Google Drive kedaluwarsa. Klik Hubungkan Ulang Google Drive.".into());
+            return Err("TOKEN_REVOKED: Sesi Google Drive kedaluwarsa. Klik Hubungkan Ulang Google Drive.".into());
         };
         let (id, secret, _) = resolve_oauth_config(app)
             .ok_or_else(|| "Konfigurasi Google OAuth tidak tersedia untuk menyegarkan token.".to_owned())?;
@@ -428,14 +550,43 @@ impl GoogleLogin {
             .form(&form)
             .send()
             .await
-            .map_err(|_| "Gagal menyegarkan sesi Google Drive.".to_owned())?;
-        let token_val: Value = read_json(response, 32_000).await?;
+            .map_err(|_| "Gagal menyegarkan sesi Google Drive (periksa koneksi internet).".to_owned())?;
+
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|_| "Gagal membaca respons penyegaran token Google.".to_owned())?;
+        if !status.is_success() {
+            let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+            let err_code = parsed["error"].as_str().unwrap_or("");
+            if err_code == "invalid_grant" || err_code == "unauthorized_client" || status == StatusCode::UNAUTHORIZED {
+                if let Some(session) = self.drive.lock().await.as_mut() {
+                    session.token.clear();
+                    session.refresh_token = None;
+                    session.expires_at_epoch = 0;
+                }
+                let profile_snap = self.profile.lock().await.clone();
+                let drive_snap = self.drive.lock().await.clone();
+                save_persisted_session(app, "drive", profile_snap.as_ref(), drive_snap.as_ref());
+                return Err("TOKEN_REVOKED: Izin Google Drive dicabut atau kedaluwarsa permanen. Klik Hubungkan Ulang Google Drive.".into());
+            }
+            let desc = parsed["error_description"]
+                .as_str()
+                .unwrap_or("Layanan token Google mengembalikan error sementara.");
+            return Err(format!("HTTP {}: {desc}", status.as_u16()));
+        }
+
+        let token_val: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "Respons JSON token Google tidak valid.".to_owned())?;
         let access = token_val["access_token"]
             .as_str()
             .ok_or("Google tidak mengembalikan token akses baru.")?
             .to_owned();
-        let next_session = DriveSession::from_token(&token_val, &access, Some(refresh_token));
-        *self.drive.lock().await = Some(next_session);
+        let next_session = DriveSession::from_token(&token_val, &access, Some(refresh_token), shared_access);
+        *self.drive.lock().await = Some(next_session.clone());
+        let profile_snap = self.profile.lock().await.clone();
+        save_persisted_session(app, "drive", profile_snap.as_ref(), Some(&next_session));
         Ok(access)
     }
 
@@ -775,6 +926,7 @@ pub async fn google_login(
         .signing_in
         .try_lock()
         .map_err(|_| "Proses login Google sedang berjalan.".to_owned())?;
+    login.hydrate_from_disk_if_empty(&app).await;
     let needs_drive = drive.unwrap_or(true);
     let wants_shared = shared_access.unwrap_or(false);
     let required_scope = if wants_shared {
@@ -787,7 +939,13 @@ pub async fn google_login(
     } else {
         "openid email profile".to_owned()
     };
-    let force_consent = wants_shared || login.profile.lock().await.is_some();
+    let prior_refresh = login
+        .drive
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|s| s.refresh_token.clone());
+    let force_consent = wants_shared || prior_refresh.is_none();
     let token = google_authorize(&app, &scope, force_consent).await?;
     let http = http_client()?;
     let access = token["access_token"]
@@ -816,20 +974,85 @@ pub async fn google_login(
                 .into(),
         );
     }
-    let prior_refresh = login
-        .drive
-        .lock()
-        .await
-        .as_ref()
-        .and_then(|s| s.refresh_token.clone());
+    let next_drive = needs_drive.then(|| {
+        DriveSession::from_token(&token, access, prior_refresh, wants_shared)
+    });
     *login.profile.lock().await = Some(profile.clone());
-    *login.drive.lock().await =
-        needs_drive.then(|| DriveSession::from_token(&token, access, prior_refresh));
+    *login.drive.lock().await = next_drive.clone();
+    save_persisted_session(&app, "drive", Some(&profile), next_drive.as_ref());
     Ok(profile)
 }
 
 #[tauri::command]
-pub async fn google_profile(login: State<'_, GoogleLogin>) -> Result<Option<GoogleProfile>, String> {
+pub async fn google_restore_session(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+) -> Result<Value, String> {
+    let Some(saved) = load_persisted_session(&app) else {
+        return Ok(json!({
+            "mode": "none",
+            "profile": null,
+            "hasRefreshToken": false,
+            "tokenRevoked": false,
+        }));
+    };
+    if saved.mode != "drive" {
+        return Ok(json!({
+            "mode": "local",
+            "profile": null,
+            "hasRefreshToken": false,
+            "tokenRevoked": false,
+        }));
+    }
+
+    login.hydrate_from_disk_if_empty(&app).await;
+    let profile = login.profile.lock().await.clone();
+    let (has_refresh, needs_refresh, usable) = {
+        let guard = login.drive.lock().await;
+        match guard.as_ref() {
+            Some(s) => (
+                s.refresh_token.is_some(),
+                !s.is_usable() && s.refresh_token.is_some(),
+                s.is_usable(),
+            ),
+            None => (false, false, false),
+        }
+    };
+
+    let mut token_revoked = false;
+    let mut sync_error: Option<String> = None;
+    if needs_refresh {
+        if let Err(err) = login.drive_token(&app).await {
+            if err.starts_with("TOKEN_REVOKED:") {
+                token_revoked = true;
+            }
+            sync_error = Some(err);
+        }
+    } else if !usable && !has_refresh {
+        token_revoked = true;
+    }
+
+    Ok(json!({
+        "mode": "drive",
+        "profile": profile,
+        "hasRefreshToken": has_refresh && !token_revoked,
+        "tokenRevoked": token_revoked,
+        "error": sync_error,
+    }))
+}
+
+#[tauri::command]
+pub async fn google_set_local_mode(app: AppHandle) -> Result<(), String> {
+    save_persisted_session(&app, "local", None, None);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn google_profile(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+) -> Result<Option<GoogleProfile>, String> {
+    login.hydrate_from_disk_if_empty(&app).await;
     Ok(login.profile.lock().await.clone())
 }
 
@@ -838,11 +1061,16 @@ pub async fn google_drive_connected(
     app: AppHandle,
     login: State<'_, GoogleLogin>,
 ) -> Result<bool, String> {
-    Ok(login.drive_token(&app).await.is_ok())
+    login.hydrate_from_disk_if_empty(&app).await;
+    let guard = login.drive.lock().await;
+    Ok(guard
+        .as_ref()
+        .is_some_and(|s| s.is_usable() || s.refresh_token.is_some()))
 }
 
 #[tauri::command]
 pub async fn google_logout(
+    app: AppHandle,
     login: State<'_, GoogleLogin>,
     cloud: State<'_, CloudWorkspace>,
 ) -> Result<(), String> {
@@ -853,9 +1081,9 @@ pub async fn google_logout(
     *login.drive.lock().await = None;
     *login.profile.lock().await = None;
     *cloud.0.lock().await = None;
+    clear_persisted_session(&app);
     Ok(())
 }
-
 
 #[tauri::command]
 pub async fn drive_load_workspace(
@@ -864,10 +1092,18 @@ pub async fn drive_load_workspace(
     login: State<'_, GoogleLogin>,
 ) -> Result<Value, String> {
     let mut current = cloud.0.lock().await;
+    login.hydrate_from_disk_if_empty(&app).await;
     let account_sub = login.account_sub().await?;
-    let token = login.drive_token(&app).await?;
+    let mut token = login.drive_token(&app).await?;
     let http = http_client()?;
-    let file = private_file(&http, &token, "workspace-v1").await?;
+    let file = match private_file(&http, &token, "workspace-v1").await {
+        Ok(f) => f,
+        Err(err) if err.contains("HTTP 401:") => {
+            token = login.drive_force_refresh_token(&app).await?;
+            private_file(&http, &token, "workspace-v1").await?
+        }
+        Err(err) => return Err(err),
+    };
     let nonce = random_token()?;
 
     let (workspace, baseline) = if let Some(file) = file {
@@ -906,14 +1142,37 @@ pub async fn drive_save_workspace(
     force: Option<bool>,
 ) -> Result<(), String> {
     let mut current = cloud.0.lock().await;
+    login.hydrate_from_disk_if_empty(&app).await;
     let sub = login.account_sub().await?;
+    let mut token = login.drive_token(&app).await?;
+    let http = http_client()?;
+    let file = match private_file(&http, &token, "workspace-v1").await {
+        Ok(f) => f,
+        Err(err) if err.contains("HTTP 401:") => {
+            token = login.drive_force_refresh_token(&app).await?;
+            private_file(&http, &token, "workspace-v1").await?
+        }
+        Err(err) => return Err(err),
+    };
+
+    let active_matches = current
+        .as_ref()
+        .is_some_and(|active| active.account_sub == sub && active.nonce == session);
+    if !active_matches {
+        if current.is_none() && (force.unwrap_or(false) || file.is_none()) {
+            *current = Some(WorkspaceSession {
+                account_sub: sub.clone(),
+                nonce: session.clone(),
+                baseline: file.as_ref().map(|f| (f.id.clone(), f.digest.clone())),
+            });
+        } else {
+            return Err("Jendela ini tidak terhubung dengan sesi workspace Google Drive aktif.".into());
+        }
+    }
     let active = current
         .as_mut()
         .filter(|active| active.account_sub == sub && active.nonce == session)
         .ok_or("Jendela ini tidak terhubung dengan sesi workspace Google Drive aktif.")?;
-    let token = login.drive_token(&app).await?;
-    let http = http_client()?;
-    let file = private_file(&http, &token, "workspace-v1").await?;
 
     if !force.unwrap_or(false) {
         let unchanged = match (&active.baseline, &file) {
@@ -1117,6 +1376,7 @@ pub async fn drive_share_wikis(
     wikis: Value,
 ) -> Result<Value, String> {
     let _guard = writes.0.lock().await;
+    login.hydrate_from_disk_if_empty(&app).await;
     let email = email.trim().to_lowercase();
     let sender = login.account_email().await?;
     if email == sender
@@ -1495,5 +1755,18 @@ mod tests {
 
         let bad = json!({ "format": "wrong", "wikis": [] });
         assert!(validate_shared_wiki_snapshot(&bad).is_err());
+    }
+
+    #[test]
+    fn drive_session_preserves_prior_refresh_token_and_checks_margin() {
+        let tok = json!({ "access_token": "abc", "expires_in": 3600 });
+        let s = DriveSession::from_token(&tok, "abc", Some("ref-123".to_owned()), false);
+        assert_eq!(s.refresh_token.as_deref(), Some("ref-123"));
+        assert!(s.is_usable());
+
+        let short = json!({ "access_token": "abc", "expires_in": 60 });
+        let s_short = DriveSession::from_token(&short, "abc", Some("ref-123".to_owned()), true);
+        assert!(!s_short.is_usable());
+        assert!(s_short.shared_access);
     }
 }

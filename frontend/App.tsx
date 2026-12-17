@@ -73,6 +73,8 @@ interface AppProps {
   authMode?: AuthMode;
   initialDriveSession?: string;
   initialProfile?: GoogleAccountProfile | null;
+  initialDriveConnected?: boolean;
+  initialDriveError?: string;
   updater?: AppUpdateState;
   onRegisterBeforeUpdate?: (handler: () => Promise<void>) => void;
   onLogout?: () => void;
@@ -83,6 +85,8 @@ export default function App({
   authMode: initialAuthMode = 'local',
   initialDriveSession,
   initialProfile = null,
+  initialDriveConnected,
+  initialDriveError = '',
   updater: externalUpdater,
   onRegisterBeforeUpdate,
   onLogout,
@@ -98,12 +102,16 @@ export default function App({
   const [accountProfile, setAccountProfile] =
     useState<GoogleAccountProfile | null>(initialProfile);
   const [driveConnected, setDriveConnected] = useState(
-    initialAuthMode === 'drive',
+    initialDriveConnected ?? initialAuthMode === 'drive',
   );
   const [driveSyncState, setDriveSyncState] = useState<DriveSyncState>(
-    initialAuthMode === 'drive' ? 'saved' : 'idle',
+    initialDriveError
+      ? 'error'
+      : initialAuthMode === 'drive'
+        ? 'saved'
+        : 'idle',
   );
-  const [driveError, setDriveError] = useState('');
+  const [driveError, setDriveError] = useState(initialDriveError);
   const [accountBusy, setAccountBusy] = useState(false);
   const [oauthModalOpen, setOauthModalOpen] = useState(false);
   const [oauthClientId, setOauthClientId] = useState('');
@@ -199,6 +207,9 @@ export default function App({
         setDriveSyncState('saved');
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('TOKEN_REVOKED:')) {
+          setDriveConnected(false);
+        }
         setDriveError(msg);
         setDriveSyncState(isDriveConflictError(err) ? 'conflict' : 'error');
       }
@@ -311,7 +322,7 @@ export default function App({
     }
   };
 
-  const handleReloadFromDrive = async () => {
+  const handleReloadFromDrive = useCallback(async () => {
     setAccountBusy(true);
     setDriveError('');
     try {
@@ -324,16 +335,32 @@ export default function App({
       announce('Workspace terbaru dimuat dari Google Drive');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('TOKEN_REVOKED:')) {
+        setDriveConnected(false);
+      }
       setDriveError(msg);
       setDriveSyncState('error');
-      if (desktop && msg.toLowerCase().includes('oauth')) {
+      if (isDesktopRuntime() && msg.toLowerCase().includes('oauth')) {
         setOauthFormError('');
         setOauthModalOpen(true);
       }
     } finally {
       setAccountBusy(false);
     }
-  };
+  }, [announce]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (authModeRef.current !== 'drive') return;
+      if (driveSessionRef.current) {
+        void performDriveSave(false);
+      } else if (JSON.stringify(stateRef.current) === lastSavedDigestRef.current) {
+        void handleReloadFromDrive();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [performDriveSave, handleReloadFromDrive]);
 
   const handleLogoutAction = async () => {
     setAccountBusy(true);
@@ -1373,7 +1400,13 @@ export default function App({
         onDeleteSavedProject={handleDeleteSavedProject}
         onOpenAppearance={() => setAppearanceOpen(true)}
         onOpenCommandPalette={() => setPaletteOpen(true)}
-        onSyncDriveNow={() => void performDriveSave(false)}
+        onSyncDriveNow={() => {
+          if (driveSessionRef.current) {
+            void performDriveSave(false);
+          } else {
+            void handleReloadFromDrive();
+          }
+        }}
         onReconnectDrive={() => void handleReconnectOrUpgradeDrive()}
         onConfigureOAuth={
           desktop
@@ -1433,6 +1466,27 @@ export default function App({
                       >
                         <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Atur Google OAuth</span>
+                      </button>
+                    )}
+                    {authMode === 'drive' && (
+                      <button
+                        type="button"
+                        disabled={accountBusy}
+                        onClick={() => {
+                          if (driveError.includes('TOKEN_REVOKED:') || !driveConnected) {
+                            void handleReconnectOrUpgradeDrive();
+                          } else {
+                            void handleReloadFromDrive();
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {driveError.includes('TOKEN_REVOKED:') || !driveConnected
+                            ? 'Hubungkan Ulang'
+                            : 'Sinkron Ulang'}
+                        </span>
                       </button>
                     )}
                     <button

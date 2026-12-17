@@ -19,11 +19,15 @@ import type {
 } from './types/flowmingo';
 import {
   backupBeforeUpdate,
-  detectWebMirrorHealth,
   isDesktopRuntime,
   loadPersistedState,
 } from './utils/desktop';
-import { signInWithGoogleDrive } from './utils/driveAuth';
+import {
+  markLocalAuthMode,
+  type RestoredAuthSession,
+  restoreSavedSession,
+  signInWithGoogleDrive,
+} from './utils/driveAuth';
 import { createInitialState } from './utils/flowmingo';
 import { applyAppearanceToDocument, loadSavedAppearance } from './utils/themes';
 
@@ -34,6 +38,19 @@ interface ActiveSession {
   initialWorkspace: FlowmingoWorkspaceState;
   driveSession?: string;
   profile: GoogleAccountProfile | null;
+  driveConnected?: boolean;
+  driveError?: string;
+}
+
+function toActiveSession(res: RestoredAuthSession): ActiveSession {
+  return {
+    mode: res.mode,
+    initialWorkspace: res.workspace,
+    driveSession: res.driveSession,
+    profile: res.profile,
+    driveConnected: res.driveConnected,
+    driveError: res.driveError,
+  };
 }
 
 function FlowmingoShell() {
@@ -49,22 +66,22 @@ function FlowmingoShell() {
 
   const updater = useAppUpdate(handleBeforeInstall);
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const [restoring, setRestoring] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (isDesktopRuntime()) return;
     let active = true;
-    void detectWebMirrorHealth().then(async (isWeb) => {
-      if (!active || !isWeb) return;
-      const loaded = await loadPersistedState();
-      if (!active) return;
-      setSession({
-        mode: 'local',
-        initialWorkspace: loaded ?? createInitialState(),
-        profile: null,
+    void restoreSavedSession()
+      .then((restored) => {
+        if (!active) return;
+        if (restored) {
+          setSession(toActiveSession(restored));
+        }
+      })
+      .finally(() => {
+        if (active) setRestoring(false);
       });
-    });
     return () => {
       active = false;
     };
@@ -80,6 +97,7 @@ function FlowmingoShell() {
         initialWorkspace: res.workspace,
         driveSession: res.session,
         profile: res.profile,
+        driveConnected: true,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -92,17 +110,27 @@ function FlowmingoShell() {
     setBusy(true);
     setError('');
     try {
+      await markLocalAuthMode();
       const loaded = await loadPersistedState();
       setSession({
         mode: 'local',
         initialWorkspace: loaded ?? createInitialState(),
         profile: null,
+        driveConnected: false,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  if (restoring) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-surface text-on-surface-variant font-body text-body-sm">
+        Memuat workspace Flowmingo…
+      </div>
+    );
   }
 
   if (!session) {
@@ -124,6 +152,8 @@ function FlowmingoShell() {
         authMode={session.mode}
         initialDriveSession={session.driveSession}
         initialProfile={session.profile}
+        initialDriveConnected={session.driveConnected}
+        initialDriveError={session.driveError}
         updater={updater}
         onRegisterBeforeUpdate={(fn) => {
           backupRef.current = fn;

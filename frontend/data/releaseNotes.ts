@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.26',
+    title: 'Sesi Login Persisten (Tidak Minta Login Tiap Buka) & Auto-Refresh Token Google Drive',
+    date: '2026-12-17',
+    summary:
+      'Sesi Google Drive dan pilihan mode lokal kini tersimpan persisten di perangkat sehingga aplikasi langsung terbuka tanpa login ulang setiap kali dijalankan, disertai auto-refresh token yang tahan gangguan jaringan.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Tidak perlu login ulang setiap membuka aplikasi: sesi Google Drive (profil & refresh token) maupun mode lokal kini disimpan aman di folder data aplikasi (google_session.json) dan dipulihkan otomatis saat Flowmingo dibuka.',
+      },
+      {
+        category: 'fixed',
+        text: 'Tidak mudah logout/kedaluwarsa mendadak: Flowmingo selalu meminta refresh token Google saat otorisasi awal, menyegarkan token akses secara otomatis 2 menit sebelum habis dengan lock anti-race, serta retry otomatis bila menerima HTTP 401.',
+      },
+      {
+        category: 'improved',
+        text: 'Tahan offline: gangguan internet sementara tidak lagi menghapus sesi login atau memaksa keluar; perubahan tersimpan lokal dan otomatis sinkron kembali saat koneksi tersambung.',
+      },
+    ],
+  },
+  {
     version: '0.1.25',
     title: 'Nested Folder Vault Wiki, Audit Bug Wiki/Skill & Sinkronisasi MCP move_skill',
     date: '2026-12-17',

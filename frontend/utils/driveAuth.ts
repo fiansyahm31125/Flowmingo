@@ -8,6 +8,7 @@ import type {
   WikiSharePairing,
 } from '../types/flowmingo';
 import {
+  detectWebMirrorHealth,
   isDesktopRuntime,
   loadPersistedState,
   normalizeLoadedWorkspaceState,
@@ -28,6 +29,129 @@ export interface DriveSignInResult {
   workspace: FlowmingoWorkspaceState;
   session: string;
   profile: GoogleAccountProfile | null;
+}
+
+export interface RestoredAuthSession {
+  mode: 'drive' | 'local';
+  workspace: FlowmingoWorkspaceState;
+  driveSession?: string;
+  profile: GoogleAccountProfile | null;
+  driveConnected: boolean;
+  driveError?: string;
+}
+
+interface DesktopRestorePayload {
+  mode: 'drive' | 'local' | 'none';
+  profile: GoogleAccountProfile | null;
+  hasRefreshToken: boolean;
+  tokenRevoked: boolean;
+  error?: string | null;
+}
+
+const AUTH_MODE_STORAGE_KEY = 'flowmingo.auth.mode';
+
+export async function markLocalAuthMode(): Promise<void> {
+  if (isDesktopRuntime()) {
+    try {
+      await invoke<void>('google_set_local_mode');
+    } catch {
+      // Ignore storage failures in test/mock environments
+    }
+    return;
+  }
+  try {
+    window.localStorage.setItem(AUTH_MODE_STORAGE_KEY, 'local');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function restoreSavedSession(): Promise<RestoredAuthSession | null> {
+  if (!isDesktopRuntime()) {
+    const isWebMirror = await detectWebMirrorHealth();
+    let savedMode: string | null = null;
+    try {
+      savedMode = window.localStorage.getItem(AUTH_MODE_STORAGE_KEY);
+    } catch {
+      savedMode = null;
+    }
+    if (!isWebMirror && savedMode !== 'local') {
+      return null;
+    }
+    const loaded = await loadPersistedState();
+    return {
+      mode: 'local',
+      workspace: loaded ?? createInitialState(),
+      profile: null,
+      driveConnected: false,
+    };
+  }
+
+  let restored: DesktopRestorePayload;
+  try {
+    restored = await invoke<DesktopRestorePayload>('google_restore_session');
+  } catch {
+    return null;
+  }
+  if (!restored || restored.mode === 'none') {
+    return null;
+  }
+
+  const local = await loadPersistedState();
+  if (restored.mode === 'local') {
+    return {
+      mode: 'local',
+      workspace: local ?? createInitialState(),
+      profile: null,
+      driveConnected: false,
+    };
+  }
+
+  // mode === 'drive'
+  if (restored.tokenRevoked) {
+    return {
+      mode: 'drive',
+      workspace: local ?? createInitialState(),
+      profile: restored.profile,
+      driveConnected: false,
+      driveError:
+        restored.error ||
+        'Sesi Google Drive dicabut atau kedaluwarsa permanen. Klik Hubungkan Ulang Google Drive.',
+    };
+  }
+
+  try {
+    const loaded = await invoke<{
+      workspace: FlowmingoWorkspaceState | null;
+      session: string;
+    }>('drive_load_workspace');
+    const resolved = resolveInitialDriveWorkspace(loaded.workspace, local);
+    if (resolved.needsInitialUpload) {
+      await invoke<void>('drive_save_workspace', {
+        workspace: resolved.workspace,
+        session: loaded.session,
+        force: true,
+      });
+    }
+    await savePersistedState(resolved.workspace);
+    return {
+      mode: 'drive',
+      workspace: resolved.workspace,
+      driveSession: loaded.session,
+      profile: restored.profile,
+      driveConnected: true,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const revoked = msg.includes('TOKEN_REVOKED:');
+    return {
+      mode: 'drive',
+      workspace: local ?? createInitialState(),
+      profile: restored.profile,
+      driveConnected: !revoked && restored.hasRefreshToken,
+      driveError: msg,
+    };
+  }
 }
 
 export function resolveInitialDriveWorkspace(
@@ -199,6 +323,11 @@ export async function reconnectGoogleDrive(): Promise<GoogleAccountProfile | nul
 export async function signOutGoogleDrive(): Promise<void> {
   if (!isDesktopRuntime()) {
     disconnectWebWorkspace();
+    try {
+      window.localStorage.removeItem(AUTH_MODE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     return;
   }
   await invoke<void>('google_logout');
