@@ -844,6 +844,28 @@ export default function App({
     announce(`Kelompok skill "${clean}" dibuat`);
   };
 
+  const handleRenameSkillCategory = (oldName: string, newName: string) => {
+    const cleanNew = newName.trim();
+    if (!cleanNew || cleanNew === oldName) return;
+    setState((prev) => {
+      const curCats = prev.skillCategories ?? [];
+      const nextCats = Array.from(
+        new Set(
+          curCats.includes(oldName)
+            ? curCats.map((c) => (c === oldName ? cleanNew : c))
+            : [...curCats, cleanNew],
+        ),
+      );
+      const nextSkills = prev.skills.map((s) =>
+        (s.category?.trim() || 'Umum') === oldName
+          ? { ...s, category: cleanNew, updatedAt: new Date().toISOString() }
+          : s,
+      );
+      return { ...prev, skillCategories: nextCats, skills: nextSkills };
+    });
+    announce(`Kelompok skill "${oldName}" diubah menjadi "${cleanNew}"`);
+  };
+
   const handleDeleteSkillCategory = (name: string) => {
     setState((prev) => ({
       ...prev,
@@ -1337,6 +1359,7 @@ export default function App({
             skillCategories={state.skillCategories ?? []}
             onUpsertSkill={handleUpsertSkill}
             onCreateCategory={handleCreateSkillCategory}
+            onRenameCategory={handleRenameSkillCategory}
             onDeleteCategory={handleDeleteSkillCategory}
             onDeleteSkill={handleDeleteSkill}
             onAnnounce={announce}

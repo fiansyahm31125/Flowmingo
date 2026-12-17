@@ -67,8 +67,8 @@
     {
       "id": "logs",
       "label": "Log MCP",
-      "description": "Riwayat panggilan MCP terbaru.",
-      "hasWrite": false,
+      "description": "Riwayat panggilan MCP terbaru dan pembersihan log.",
+      "hasWrite": true,
       "defaultRead": true,
       "defaultWrite": false
     }
@@ -205,6 +205,18 @@
           "name": { "type": "string" },
           "rootPath": { "type": "string" }
         }
+      }
+    },
+    {
+      "name": "delete_saved_project",
+      "scope": "savedProjects",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus satu proyek tersimpan (snapshot workspace) berdasarkan id atau nama.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["id"],
+        "properties": { "id": { "type": "string", "description": "ID atau nama proyek tersimpan." } }
       }
     },
     {
@@ -400,6 +412,46 @@
       "inputSchema": { "type": "object", "properties": {} }
     },
     {
+      "name": "upsert_wiki_folder",
+      "scope": "wiki",
+      "access": "write",
+      "description": "Buat atau pastikan folder Wiki (Obsidian Vault) ada.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["folder"],
+        "properties": { "folder": { "type": "string", "description": "Nama atau path folder (mis. Arsitektur/Backend)." } }
+      }
+    },
+    {
+      "name": "rename_wiki_folder",
+      "scope": "wiki",
+      "access": "write",
+      "description": "Ubah nama folder Wiki dan perbarui folder seluruh halaman/subfolder di dalamnya.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["oldName", "newName"],
+        "properties": {
+          "oldName": { "type": "string" },
+          "newName": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "delete_wiki_folder",
+      "scope": "wiki",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus folder Wiki. Secara default catatan dipindahkan ke Root; set deletePages=true untuk menghapus catatan di dalamnya.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["folder"],
+        "properties": {
+          "folder": { "type": "string" },
+          "deletePages": { "type": "boolean", "description": "Jika true, hapus juga seluruh halaman di dalam folder ini. Default false." }
+        }
+      }
+    },
+    {
       "name": "upsert_wiki",
       "scope": "wiki",
       "access": "write",
@@ -467,8 +519,48 @@
       "name": "list_skill_categories",
       "scope": "skills",
       "access": "read",
-      "description": "Daftar kategori Skill.",
+      "description": "Daftar kategori/folder Skill.",
       "inputSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "upsert_skill_category",
+      "scope": "skills",
+      "access": "write",
+      "description": "Buat atau pastikan kategori/folder Skill ada.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "description": "Nama grup/folder skill (mis. UI, Backend, AI)." } }
+      }
+    },
+    {
+      "name": "rename_skill_category",
+      "scope": "skills",
+      "access": "write",
+      "description": "Ubah nama kategori/folder Skill dan pindahkan seluruh skill di dalamnya ke nama baru.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["oldName", "newName"],
+        "properties": {
+          "oldName": { "type": "string" },
+          "newName": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "delete_skill_category",
+      "scope": "skills",
+      "access": "write",
+      "risky": true,
+      "description": "Hapus kategori/folder Skill dan pindahkan seluruh skill di dalamnya ke kategori target (default: Umum).",
+      "inputSchema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "moveTo": { "type": "string", "description": "Kategori tujuan untuk skill di dalamnya. Default 'Umum'." }
+        }
+      }
     },
     {
       "name": "upsert_skill",
@@ -536,6 +628,13 @@
         "type": "object",
         "properties": { "limit": { "type": "number" } }
       }
+    },
+    {
+      "name": "clear_mcp_logs",
+      "scope": "logs",
+      "access": "write",
+      "description": "Bersihkan seluruh riwayat log aktivitas MCP.",
+      "inputSchema": { "type": "object", "properties": {} }
     }
   ]
 }

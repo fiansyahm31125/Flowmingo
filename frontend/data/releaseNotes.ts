@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.23',
+    title: 'CRUD Lengkap di Semua Fitur (Folder Skill, Folder Wiki, Duplikat Wiki) & 8 Tool MCP Baru',
+    date: '2026-12-17',
+    summary:
+      'Melengkapi operasi Create/Read/Update/Delete pada folder grup Skill, duplikasi halaman Wiki, serta menambahkan 8 tool CRUD baru di server MCP (Desktop Rust & Node stdio).',
+    items: [
+      {
+        category: 'new',
+        text: 'CRUD Lengkap Folder Grup Skill di UI: kini bisa membuat folder kosong, ubah nama (Rename) folder grup inline beserta seluruh skill di dalamnya, tambah skill langsung ke folder tertentu (+), serta hapus folder.',
+      },
+      {
+        category: 'new',
+        text: 'Tombol Duplikat pada halaman Wiki di Vault Wiki untuk menyalin catatan beserta tag dan foldernya dalam 1 klik.',
+      },
+      {
+        category: 'new',
+        text: '8 Tool CRUD MCP baru (sinkron di mcp/tools.json, flowmingo-core.mjs, dan src-tauri/src/mcp.rs): upsert_skill_category, rename_skill_category, delete_skill_category, upsert_wiki_folder, rename_wiki_folder, delete_wiki_folder, delete_saved_project, dan clear_mcp_logs.',
+      },
+    ],
+  },
+  {
     version: '0.1.22',
     title: 'Perbaikan "Browser Not Found" & Koneksi Mode Web',
     date: '2026-12-17',

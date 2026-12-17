@@ -89,4 +89,39 @@ describe('flowmingo-mcp stdio bridge', () => {
     call(state, 'delete_feature', { id: 'root', cascade: true });
     expect(state.features).toHaveLength(0);
   });
+
+  it('supports full CRUD for skill categories, wiki folders, saved projects, and MCP logs', () => {
+    const state: Json = {};
+
+    // Skill categories CRUD
+    call(state, 'upsert_skill_category', { name: 'Frontend' });
+    call(state, 'upsert_skill', { name: 'tailwind-pro', category: 'Frontend', instructions: 'use tokens' });
+    expect(call(state, 'list_skill_categories').structuredContent.categories).toContain('Frontend');
+    call(state, 'rename_skill_category', { oldName: 'Frontend', newName: 'UI Design' });
+    expect(state.skills[0].category).toBe('UI Design');
+    expect(call(state, 'list_skill_categories').structuredContent.categories).toContain('UI Design');
+    call(state, 'delete_skill_category', { name: 'UI Design' });
+    expect(state.skills[0].category).toBe('Umum');
+
+    // Wiki folders CRUD
+    call(state, 'upsert_wiki_folder', { folder: 'Specs/API' });
+    call(state, 'upsert_wiki', { title: 'Auth Spec', folder: 'Specs/API', content: '# Auth' });
+    call(state, 'rename_wiki_folder', { oldName: 'Specs', newName: 'Docs' });
+    expect(state.wikis[0].folder).toBe('Docs/API');
+    call(state, 'delete_wiki_folder', { folder: 'Docs', deletePages: false });
+    expect(state.wikis[0].folder).toBeUndefined();
+
+    // Saved projects delete + MCP logs clear
+    state.mcpSettings.permissions.savedProjects = { read: true, write: true };
+    call(state, 'create_project', { name: 'TempProj' });
+    expect(call(state, 'list_saved_projects').structuredContent.total).toBe(1);
+    const savedId = state.savedProjects[0].id;
+    call(state, 'delete_saved_project', { id: savedId });
+    expect(call(state, 'list_saved_projects').structuredContent.total).toBe(0);
+
+    state.mcpSettings.permissions.logs = { read: true, write: true };
+    const cleared = call(state, 'clear_mcp_logs').structuredContent.cleared;
+    expect(cleared).toBeGreaterThan(0);
+    expect(call(state, 'list_mcp_logs').structuredContent.total).toBe(0);
+  });
 });

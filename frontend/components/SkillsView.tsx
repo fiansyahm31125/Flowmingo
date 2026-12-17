@@ -12,12 +12,14 @@ import {
   FolderOutput,
   FolderPlus,
   PanelLeft,
+  Pencil,
   Plus,
   Search,
   Sparkles,
   MoreHorizontal,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import type { FlowmingoWorkspaceState, SkillItem } from '../types/flowmingo';
 import {
@@ -45,6 +47,7 @@ interface SkillsViewProps {
     linkedModules: string[];
   }) => string;
   onCreateCategory?: (name: string) => void;
+  onRenameCategory?: (oldName: string, newName: string) => void;
   onDeleteCategory?: (name: string) => void;
   onDeleteSkill: (id: string) => void;
   onAnnounce: (msg: string) => void;
@@ -56,6 +59,7 @@ export function SkillsView({
   skillCategories = [],
   onUpsertSkill,
   onCreateCategory,
+  onRenameCategory,
   onDeleteCategory,
   onDeleteSkill,
   onAnnounce,
@@ -70,6 +74,8 @@ export function SkillsView({
   const [newCategory, setNewCategory] = useState('Develop');
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
+  const [renameGroupDraft, setRenameGroupDraft] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [exportNote, setExportNote] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
@@ -111,14 +117,29 @@ export function SkillsView({
 
   const groupedSkills = useMemo(() => {
     const map = new Map<string, SkillItem[]>();
+    const hasSearch = search.trim().length > 0;
+    if (!hasSearch) {
+      const visibleGroups =
+        activeGroupFilter === 'semua'
+          ? allGroups
+          : allGroups.filter((g) => g === activeGroupFilter);
+      for (const grp of visibleGroups) {
+        map.set(grp, []);
+      }
+    }
     for (const sk of filtered) {
       const cat = sk.category?.trim() || 'Umum';
       const list = map.get(cat) ?? [];
       list.push(sk);
       map.set(cat, list);
     }
-    return [...map.entries()];
-  }, [filtered]);
+    return [...map.entries()].filter(
+      ([grp, items]) =>
+        items.length > 0 ||
+        skillCategories.includes(grp) ||
+        activeGroupFilter === grp,
+    );
+  }, [filtered, allGroups, skillCategories, activeGroupFilter, search]);
 
   const rawSkillMd = useMemo(
     () => (currentSkill ? formatSkillMd(currentSkill) : ''),
@@ -344,47 +365,128 @@ export function SkillsView({
         <ul className="flow-scroll flex-1 overflow-y-auto flex flex-col gap-1.5 pr-1">
           {groupedSkills.map(([groupName, groupItems]) => {
             const isCollapsed = Boolean(collapsedGroups[groupName]);
-            const canDeleteGroup =
-              onDeleteCategory && !DEFAULT_SKILL_GROUPS.includes(groupName);
+            const isRenaming = renamingGroup === groupName;
+            const canEditGroup = groupName !== 'Umum';
+            const canDeleteGroup = Boolean(onDeleteCategory && groupName !== 'Umum');
             return (
               <li key={groupName} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-surface-container-low">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCollapsedGroups((p) => ({
-                        ...p,
-                        [groupName]: !p[groupName],
-                      }))
-                    }
-                    className="flex flex-1 items-center gap-1.5 text-left cursor-pointer min-w-0"
-                  >
-                    {isCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-                    )}
-                    {isCollapsed ? (
-                      <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
-                    ) : (
-                      <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
-                    )}
-                    <span className="font-title text-[12px] text-on-surface truncate">
-                      {groupName}
-                    </span>
-                    <span className="font-code text-[10px] text-on-surface-variant">
-                      ({groupItems.length})
-                    </span>
-                  </button>
-                  {canDeleteGroup && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteCategory(groupName)}
-                      aria-label={`Hapus grup ${groupName}`}
-                      className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                <div className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-surface-container-low group">
+                  {isRenaming ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const next = renameGroupDraft.trim();
+                        if (next && next !== groupName) {
+                          onRenameCategory?.(groupName, next);
+                          if (activeGroupFilter === groupName) {
+                            setActiveGroupFilter(next);
+                          }
+                          if (newCategory === groupName) {
+                            setNewCategory(next);
+                          }
+                        }
+                        setRenamingGroup(null);
+                      }}
+                      className="flex-1 flex items-center gap-1 min-w-0"
                     >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                      <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
+                      <input
+                        type="text"
+                        value={renameGroupDraft}
+                        onChange={(e) => setRenameGroupDraft(e.target.value)}
+                        aria-label={`Ubah nama grup ${groupName}`}
+                        autoFocus
+                        className="flex-1 min-w-0 rounded bg-surface-container-low border border-primary px-1.5 py-0.5 text-[12px] text-on-surface"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Simpan nama grup"
+                        className="p-0.5 text-success cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingGroup(null)}
+                        aria-label="Batal ubah nama grup"
+                        className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedGroups((p) => ({
+                            ...p,
+                            [groupName]: !p[groupName],
+                          }))
+                        }
+                        className="flex flex-1 items-center gap-1.5 text-left cursor-pointer min-w-0"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+                        )}
+                        {isCollapsed ? (
+                          <Folder className="w-3.5 h-3.5 text-primary shrink-0" />
+                        ) : (
+                          <FolderOpen className="w-3.5 h-3.5 text-primary shrink-0" />
+                        )}
+                        <span className="font-title text-[12px] text-on-surface truncate">
+                          {groupName}
+                        </span>
+                        <span className="font-code text-[10px] text-on-surface-variant">
+                          ({groupItems.length})
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        title={`Tambah skill di grup ${groupName}`}
+                        aria-label={`Tambah skill di grup ${groupName}`}
+                        onClick={() => {
+                          setNewCategory(groupName);
+                          setCollapsedGroups((p) => ({ ...p, [groupName]: false }));
+                          document.getElementById('new-skill-name')?.focus();
+                        }}
+                        className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      {onRenameCategory && canEditGroup && (
+                        <button
+                          type="button"
+                          title={`Ubah nama grup ${groupName}`}
+                          aria-label={`Ubah nama grup ${groupName}`}
+                          onClick={() => {
+                            setRenamingGroup(groupName);
+                            setRenameGroupDraft(groupName);
+                          }}
+                          className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      {canDeleteGroup && (
+                        <button
+                          type="button"
+                          title={`Hapus grup ${groupName} (skill dipindah ke Umum)`}
+                          onClick={() => {
+                            onDeleteCategory?.(groupName);
+                            if (activeGroupFilter === groupName) {
+                              setActiveGroupFilter('semua');
+                            }
+                          }}
+                          aria-label={`Hapus grup ${groupName}`}
+                          className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
 

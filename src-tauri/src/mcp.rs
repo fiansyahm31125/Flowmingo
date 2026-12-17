@@ -1257,6 +1257,24 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             append_mcp_log(state, "create_project", format!("Proyek baru '{pname}' dibuat"));
             Ok((json!({ "activeProject": pname, "rootPath": state["rootPath"] }), true))
         }
+        "delete_saved_project" => {
+            let raw = arg_str(args, "id").ok_or("Parameter 'id' wajib diisi.")?;
+            let slug = slugify(raw);
+            let arr = state["savedProjects"].as_array_mut().expect("savedProjects");
+            let pos = arr
+                .iter()
+                .position(|p| {
+                    p["id"].as_str() == Some(raw)
+                        || p["id"].as_str() == Some(slug.as_str())
+                        || p["projectName"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(raw))
+                })
+                .ok_or_else(|| format!("Proyek tersimpan '{raw}' tidak ditemukan."))?;
+            let removed = arr.remove(pos);
+            let removed_name = removed["projectName"].as_str().unwrap_or("").to_owned();
+            let removed_id = removed["id"].clone();
+            append_mcp_log(state, "delete_saved_project", format!("Proyek tersimpan '{removed_name}' dihapus"));
+            Ok((json!({ "deleted": removed_id, "projectName": removed_name }), true))
+        }
 
         // ----- features -----
         "list_features" => {
@@ -1531,6 +1549,115 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             folders.sort();
             read_ok(json!({ "folders": folders }))
         }
+        "upsert_wiki_folder" => {
+            let folder = args["folder"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'folder' wajib diisi.")?;
+            ensure_string_in_array(state, "wikiFolders", &folder);
+            append_mcp_log(state, "upsert_wiki_folder", format!("Folder wiki '{folder}' dibuat"));
+            Ok((json!({ "folder": folder }), true))
+        }
+        "rename_wiki_folder" => {
+            let old_name = args["oldName"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'oldName' wajib diisi.")?;
+            let new_name = args["newName"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'newName' wajib diisi.")?;
+            if old_name == new_name {
+                return Ok((json!({ "oldName": old_name, "newName": new_name, "updatedWikis": 0 }), false));
+            }
+            let prefix = format!("{old_name}/");
+            let rename_path = |p: &str| -> String {
+                if p == old_name {
+                    new_name.clone()
+                } else if let Some(rest) = p.strip_prefix(&prefix) {
+                    format!("{new_name}/{rest}")
+                } else {
+                    p.to_owned()
+                }
+            };
+            let mut next_folders: Vec<String> = Vec::new();
+            for f in str_list(&state["wikiFolders"]) {
+                let mapped = rename_path(&f);
+                if !next_folders.contains(&mapped) {
+                    next_folders.push(mapped);
+                }
+            }
+            if !next_folders.contains(&new_name) {
+                next_folders.push(new_name.clone());
+            }
+            state["wikiFolders"] = json!(next_folders);
+            let mut updated_wikis = 0usize;
+            if let Some(wikis) = state["wikis"].as_array_mut() {
+                for w in wikis.iter_mut() {
+                    if let Some(cur) = w["folder"].as_str().map(str::to_owned) {
+                        if cur == old_name || cur.starts_with(&prefix) {
+                            w["folder"] = json!(rename_path(&cur));
+                            w["updatedAt"] = json!(now_iso_stamp());
+                            updated_wikis += 1;
+                        }
+                    }
+                }
+            }
+            append_mcp_log(state, "rename_wiki_folder", format!("Folder wiki '{old_name}' -> '{new_name}' ({updated_wikis} halaman)"));
+            Ok((json!({ "oldName": old_name, "newName": new_name, "updatedWikis": updated_wikis }), true))
+        }
+        "delete_wiki_folder" => {
+            let folder = args["folder"]
+                .as_str()
+                .and_then(normalize_folder)
+                .ok_or("Parameter 'folder' wajib diisi.")?;
+            let delete_pages = args["deletePages"].as_bool().unwrap_or(false);
+            let prefix = format!("{folder}/");
+            let next_folders: Vec<String> = str_list(&state["wikiFolders"])
+                .into_iter()
+                .filter(|f| f != &folder && !f.starts_with(&prefix))
+                .collect();
+            state["wikiFolders"] = json!(next_folders);
+            let mut affected = 0usize;
+            if delete_pages {
+                let mut removed_slugs: Vec<String> = Vec::new();
+                if let Some(wikis) = state["wikis"].as_array_mut() {
+                    wikis.retain(|w| {
+                        let hit = w["folder"].as_str().is_some_and(|f| f == folder || f.starts_with(&prefix));
+                        if hit {
+                            if let Some(s) = w["slug"].as_str() {
+                                removed_slugs.push(s.to_owned());
+                            }
+                            affected += 1;
+                        }
+                        !hit
+                    });
+                }
+                if let Some(feats) = state["features"].as_array_mut() {
+                    for f in feats.iter_mut() {
+                        if f["wikiSlug"].as_str().is_some_and(|s| removed_slugs.iter().any(|r| r == s)) {
+                            f["wikiSlug"] = Value::Null;
+                        }
+                    }
+                }
+            } else if let Some(wikis) = state["wikis"].as_array_mut() {
+                for w in wikis.iter_mut() {
+                    if w["folder"].as_str().is_some_and(|f| f == folder || f.starts_with(&prefix)) {
+                        if let Some(obj) = w.as_object_mut() {
+                            obj.remove("folder");
+                            obj.insert("updatedAt".to_owned(), json!(now_iso_stamp()));
+                        }
+                        affected += 1;
+                    }
+                }
+            }
+            append_mcp_log(
+                state,
+                "delete_wiki_folder",
+                format!("Folder wiki '{folder}' dihapus ({affected} halaman {})", if delete_pages { "dihapus" } else { "ke root" }),
+            );
+            Ok((json!({ "deleted": folder, "deletePages": delete_pages, "affectedWikis": affected }), true))
+        }
         "upsert_wiki" => {
             if arg_str(args, "title").is_none() {
                 return Err("Parameter 'title' wajib diisi.".to_owned());
@@ -1608,6 +1735,73 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             }
             read_ok(json!({ "categories": cats }))
         }
+        "upsert_skill_category" => {
+            let name = arg_str(args, "name").ok_or("Parameter 'name' wajib diisi.")?.to_owned();
+            ensure_string_in_array(state, "skillCategories", &name);
+            append_mcp_log(state, "upsert_skill_category", format!("Kategori skill '{name}' dibuat"));
+            Ok((json!({ "name": name }), true))
+        }
+        "rename_skill_category" => {
+            let old_name = arg_str(args, "oldName").ok_or("Parameter 'oldName' wajib diisi.")?.to_owned();
+            let new_name = arg_str(args, "newName").ok_or("Parameter 'newName' wajib diisi.")?.to_owned();
+            if old_name == "Umum" {
+                return Err("Kategori bawaan 'Umum' tidak bisa diubah namanya.".to_owned());
+            }
+            let cur = str_list(&state["skillCategories"]);
+            let mut next_cats: Vec<String> = Vec::new();
+            let had_old = cur.iter().any(|c| c == &old_name);
+            for c in cur {
+                let mapped = if c == old_name { new_name.clone() } else { c };
+                if !next_cats.contains(&mapped) {
+                    next_cats.push(mapped);
+                }
+            }
+            if !had_old && !next_cats.contains(&new_name) {
+                next_cats.push(new_name.clone());
+            }
+            state["skillCategories"] = json!(next_cats);
+            let mut updated_skills = 0usize;
+            if let Some(skills) = state["skills"].as_array_mut() {
+                for s in skills.iter_mut() {
+                    let cur_cat = s["category"].as_str().filter(|x| !x.is_empty()).unwrap_or("Umum");
+                    if cur_cat == old_name {
+                        s["category"] = json!(new_name);
+                        s["updatedAt"] = json!(now_iso_stamp());
+                        updated_skills += 1;
+                    }
+                }
+            }
+            append_mcp_log(state, "rename_skill_category", format!("Kategori skill '{old_name}' -> '{new_name}' ({updated_skills} skill)"));
+            Ok((json!({ "oldName": old_name, "newName": new_name, "updatedSkills": updated_skills }), true))
+        }
+        "delete_skill_category" => {
+            let name = arg_str(args, "name").ok_or("Parameter 'name' wajib diisi.")?.to_owned();
+            if name == "Umum" {
+                return Err("Kategori bawaan 'Umum' tidak bisa dihapus.".to_owned());
+            }
+            let move_to = arg_str(args, "moveTo").unwrap_or("Umum").to_owned();
+            let next_cats: Vec<String> = str_list(&state["skillCategories"])
+                .into_iter()
+                .filter(|c| c != &name)
+                .collect();
+            state["skillCategories"] = json!(next_cats);
+            if move_to != "Umum" {
+                ensure_string_in_array(state, "skillCategories", &move_to);
+            }
+            let mut moved_skills = 0usize;
+            if let Some(skills) = state["skills"].as_array_mut() {
+                for s in skills.iter_mut() {
+                    let cur_cat = s["category"].as_str().filter(|x| !x.is_empty()).unwrap_or("Umum");
+                    if cur_cat == name {
+                        s["category"] = json!(move_to);
+                        s["updatedAt"] = json!(now_iso_stamp());
+                        moved_skills += 1;
+                    }
+                }
+            }
+            append_mcp_log(state, "delete_skill_category", format!("Kategori skill '{name}' dihapus ({moved_skills} skill -> '{move_to}')"));
+            Ok((json!({ "deleted": name, "moveTo": move_to, "movedSkills": moved_skills }), true))
+        }
         "upsert_skill" => {
             if arg_str(args, "name").is_none() {
                 return Err("Parameter 'name' wajib diisi.".to_owned());
@@ -1647,6 +1841,11 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             let limit = args["limit"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
             let logs: Vec<Value> = state["mcpLogs"].as_array().cloned().unwrap_or_default().into_iter().take(limit).collect();
             read_ok(json!({ "total": logs.len(), "logs": logs }))
+        }
+        "clear_mcp_logs" => {
+            let cleared = state["mcpLogs"].as_array().map_or(0, Vec::len);
+            state["mcpLogs"] = json!([]);
+            Ok((json!({ "cleared": cleared }), true))
         }
         _ => Err(format!("Tool MCP tidak dikenal: {name}")),
     }

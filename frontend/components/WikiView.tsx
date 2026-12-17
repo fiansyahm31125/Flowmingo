@@ -9,6 +9,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  CopyPlus,
   Cpu,
   ExternalLink,
   FileText,
@@ -1253,6 +1254,26 @@ export function WikiView({
                     <span>Bagikan</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const copyTitle = `${currentPage.title} (Salinan)`;
+                    const newSlug = onUpsertWiki({
+                      title: copyTitle,
+                      content: currentPage.content,
+                      folder: currentPage.folder,
+                      tags: [...currentPage.tags],
+                    });
+                    navigateToSlug(newSlug);
+                    setCreatedBanner(`Salinan "${copyTitle}" berhasil dibuat.`);
+                  }}
+                  title="Duplikasi halaman wiki ini"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline text-on-surface-variant font-label text-label-sm hover:border-primary hover:text-primary cursor-pointer"
+                >
+                  <CopyPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Duplikat</span>
+                </button>
 
                 <button
                   type="button"

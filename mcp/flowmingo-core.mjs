@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SERVER_VERSION = '0.1.22';
+const SERVER_VERSION = '0.1.23';
 const CATALOG = JSON.parse(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'),
 );
@@ -661,6 +661,20 @@ const HANDLERS = {
     appendLog(s, 'create_project', `Proyek baru '${name}' dibuat`);
     return wrote({ activeProject: name, rootPath: s.rootPath });
   },
+  delete_saved_project: (s, a) => {
+    const raw = argStr(a, 'id');
+    if (!raw) throw new Error("Parameter 'id' wajib diisi.");
+    const list = Array.isArray(s.savedProjects) ? s.savedProjects : [];
+    const slug = slugify(raw);
+    const idx = list.findIndex(
+      (p) => p.id === raw || p.id === slug || String(p.projectName || '').toLowerCase() === raw.toLowerCase(),
+    );
+    if (idx < 0) throw new Error(`Proyek tersimpan '${raw}' tidak ditemukan.`);
+    const [removed] = list.splice(idx, 1);
+    s.savedProjects = list;
+    appendLog(s, 'delete_saved_project', `Proyek tersimpan '${removed.projectName}' dihapus`);
+    return wrote({ deleted: removed.id, projectName: removed.projectName });
+  },
 
   list_features: (s, a) => {
     const statusFilter = typeof a.status === 'string' ? normalizeStatus(a.status) : null;
@@ -800,6 +814,60 @@ const HANDLERS = {
   list_wiki_folders: (s) => read({
     folders: [...new Set([...strList(s.wikiFolders), ...s.wikis.map((w) => w.folder).filter(Boolean)])].sort(),
   }),
+  upsert_wiki_folder: (s, a) => {
+    const folder = normalizeFolder(a.folder);
+    if (!folder) throw new Error("Parameter 'folder' wajib diisi.");
+    ensureInArray(s, 'wikiFolders', folder);
+    appendLog(s, 'upsert_wiki_folder', `Folder wiki '${folder}' dibuat`);
+    return wrote({ folder });
+  },
+  rename_wiki_folder: (s, a) => {
+    const oldName = normalizeFolder(a.oldName);
+    const newName = normalizeFolder(a.newName);
+    if (!oldName || !newName) throw new Error("Parameter 'oldName' dan 'newName' wajib diisi.");
+    if (oldName === newName) return wrote({ oldName, newName, updatedWikis: 0 });
+    const renamePath = (p) =>
+      p === oldName ? newName : p.startsWith(`${oldName}/`) ? `${newName}${p.slice(oldName.length)}` : p;
+    s.wikiFolders = [...new Set([...strList(s.wikiFolders).map(renamePath), newName])];
+    let updatedWikis = 0;
+    for (const w of s.wikis) {
+      if (w.folder && (w.folder === oldName || w.folder.startsWith(`${oldName}/`))) {
+        w.folder = renamePath(w.folder);
+        w.updatedAt = nowIso();
+        updatedWikis += 1;
+      }
+    }
+    appendLog(s, 'rename_wiki_folder', `Folder wiki '${oldName}' -> '${newName}' (${updatedWikis} halaman)`);
+    return wrote({ oldName, newName, updatedWikis });
+  },
+  delete_wiki_folder: (s, a) => {
+    const folder = normalizeFolder(a.folder);
+    if (!folder) throw new Error("Parameter 'folder' wajib diisi.");
+    const deletePages = a.deletePages === true;
+    s.wikiFolders = strList(s.wikiFolders).filter((f) => f !== folder && !f.startsWith(`${folder}/`));
+    let affected = 0;
+    if (deletePages) {
+      const removedSlugs = [];
+      s.wikis = s.wikis.filter((w) => {
+        const hit = w.folder === folder || (w.folder && w.folder.startsWith(`${folder}/`));
+        if (hit) { removedSlugs.push(w.slug); affected += 1; }
+        return !hit;
+      });
+      for (const f of s.features) {
+        if (f.wikiSlug && removedSlugs.includes(f.wikiSlug)) f.wikiSlug = null;
+      }
+    } else {
+      for (const w of s.wikis) {
+        if (w.folder === folder || (w.folder && w.folder.startsWith(`${folder}/`))) {
+          delete w.folder;
+          w.updatedAt = nowIso();
+          affected += 1;
+        }
+      }
+    }
+    appendLog(s, 'delete_wiki_folder', `Folder wiki '${folder}' dihapus (${affected} halaman ${deletePages ? 'dihapus' : 'ke root'})`);
+    return wrote({ deleted: folder, deletePages, affectedWikis: affected });
+  },
   upsert_wiki: (s, a) => {
     if (!argStr(a, 'title')) throw new Error("Parameter 'title' wajib diisi.");
     const page = upsertWiki(s, a);
@@ -847,6 +915,49 @@ const HANDLERS = {
   list_skill_categories: (s) => read({
     categories: [...new Set([...strList(s.skillCategories), ...s.skills.map((k) => k.category).filter(Boolean)])],
   }),
+  upsert_skill_category: (s, a) => {
+    const name = argStr(a, 'name');
+    if (!name) throw new Error("Parameter 'name' wajib diisi.");
+    ensureInArray(s, 'skillCategories', name);
+    appendLog(s, 'upsert_skill_category', `Kategori skill '${name}' dibuat`);
+    return wrote({ name });
+  },
+  rename_skill_category: (s, a) => {
+    const oldName = argStr(a, 'oldName');
+    const newName = argStr(a, 'newName');
+    if (!oldName || !newName) throw new Error("Parameter 'oldName' dan 'newName' wajib diisi.");
+    if (oldName === 'Umum') throw new Error("Kategori bawaan 'Umum' tidak bisa diubah namanya.");
+    const cur = strList(s.skillCategories);
+    s.skillCategories = [...new Set(cur.includes(oldName) ? cur.map((c) => (c === oldName ? newName : c)) : [...cur, newName])];
+    let updatedSkills = 0;
+    for (const k of s.skills) {
+      if ((k.category || 'Umum') === oldName) {
+        k.category = newName;
+        k.updatedAt = nowIso();
+        updatedSkills += 1;
+      }
+    }
+    appendLog(s, 'rename_skill_category', `Kategori skill '${oldName}' -> '${newName}' (${updatedSkills} skill)`);
+    return wrote({ oldName, newName, updatedSkills });
+  },
+  delete_skill_category: (s, a) => {
+    const name = argStr(a, 'name');
+    if (!name) throw new Error("Parameter 'name' wajib diisi.");
+    if (name === 'Umum') throw new Error("Kategori bawaan 'Umum' tidak bisa dihapus.");
+    const moveTo = argStr(a, 'moveTo') ?? 'Umum';
+    s.skillCategories = strList(s.skillCategories).filter((c) => c !== name);
+    if (moveTo !== 'Umum') ensureInArray(s, 'skillCategories', moveTo);
+    let movedSkills = 0;
+    for (const k of s.skills) {
+      if ((k.category || 'Umum') === name) {
+        k.category = moveTo;
+        k.updatedAt = nowIso();
+        movedSkills += 1;
+      }
+    }
+    appendLog(s, 'delete_skill_category', `Kategori skill '${name}' dihapus (${movedSkills} skill -> '${moveTo}')`);
+    return wrote({ deleted: name, moveTo, movedSkills });
+  },
   upsert_skill: (s, a) => {
     if (!argStr(a, 'name')) throw new Error("Parameter 'name' wajib diisi.");
     const skill = upsertSkill(s, a);
@@ -874,6 +985,11 @@ const HANDLERS = {
     const limit = Math.min(Math.max(Number(a.limit) || 30, 1), 100);
     const logs = s.mcpLogs.slice(0, limit);
     return read({ total: logs.length, logs });
+  },
+  clear_mcp_logs: (s) => {
+    const cleared = Array.isArray(s.mcpLogs) ? s.mcpLogs.length : 0;
+    s.mcpLogs = [];
+    return wrote({ cleared });
   },
 };
 
