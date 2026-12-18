@@ -36,7 +36,12 @@ import {
   collectOrderedFolderPaths,
   type FolderTreeNode,
   listAncestorPaths,
+  loadCollapsedFolders,
   normalizeFolderPath,
+  remapCollapsedFolders,
+  removeCollapsedFolders,
+  saveCollapsedFolders,
+  SKILL_COLLAPSED_STORAGE_KEY,
 } from '../utils/folders';
 import { slugify } from '../utils/graph';
 
@@ -95,7 +100,12 @@ export function SkillsView({
   );
   const [search, setSearch] = useState('');
   const [activeGroupFilter, setActiveGroupFilter] = useState<string>('semua');
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
+    loadCollapsedFolders(SKILL_COLLAPSED_STORAGE_KEY),
+  );
+  useEffect(() => {
+    saveCollapsedFolders(SKILL_COLLAPSED_STORAGE_KEY, collapsedGroups);
+  }, [collapsedGroups]);
   const [newName, setNewName] = useState('');
   const [newCategory, setNewCategory] = useState('Develop');
   const [showNewGroup, setShowNewGroup] = useState(false);
@@ -154,10 +164,14 @@ export function SkillsView({
     if (!clean) return;
     setCollapsedGroups((prev) => {
       const next = { ...prev };
+      let changed = false;
       for (const anc of listAncestorPaths(clean)) {
-        next[anc] = false;
+        if (next[anc]) {
+          delete next[anc];
+          changed = true;
+        }
       }
-      return next;
+      return changed ? next : prev;
     });
   }
 
@@ -308,10 +322,30 @@ export function SkillsView({
         expandCategoryAncestors(target.folder);
       }
     } else if (item.kind === 'folder') {
+      const leafName = item.folder.split('/').pop() || item.folder;
       if (target.kind === 'root') {
         onReorderCategory?.(item.folder, null, 'after');
+        if (leafName !== item.folder) {
+          setCollapsedGroups((prev) =>
+            remapCollapsedFolders(prev, item.folder, leafName),
+          );
+        }
       } else if (target.kind === 'folder') {
         onReorderCategory?.(item.folder, target.folder, target.position);
+        const nextPath =
+          target.position === 'inside'
+            ? `${target.folder}/${leafName}`
+            : (() => {
+                const parent = target.folder.includes('/')
+                  ? target.folder.slice(0, target.folder.lastIndexOf('/'))
+                  : '';
+                return parent ? `${parent}/${leafName}` : leafName;
+              })();
+        if (nextPath !== item.folder) {
+          setCollapsedGroups((prev) =>
+            remapCollapsedFolders(prev, item.folder, nextPath),
+          );
+        }
         if (target.position === 'inside') {
           expandCategoryAncestors(target.folder);
         }
@@ -502,7 +536,7 @@ export function SkillsView({
               const fullPath = newGroupParent ? `${newGroupParent}/${cleanLeaf}` : cleanLeaf;
               onCreateCategory?.(fullPath);
               setNewCategory(fullPath);
-              setCollapsedGroups((p) => ({ ...p, [newGroupParent]: false, [fullPath]: false }));
+              expandCategoryAncestors(fullPath);
               setNewGroupName('');
               setNewGroupParent('');
               setShowNewGroup(false);
@@ -726,7 +760,8 @@ export function SkillsView({
 
             const renderFolderNode = (node: FolderTreeNode<SkillItem>) => {
               const groupName = node.path;
-              const isCollapsed = Boolean(collapsedGroups[groupName]);
+              const isSearching = search.trim().length > 0;
+              const isCollapsed = isSearching ? false : Boolean(collapsedGroups[groupName]);
               const isRenaming = renamingGroup === groupName;
               const canEditGroup = groupName !== 'Umum';
               const canDeleteGroup = Boolean(onDeleteCategory && groupName !== 'Umum');
@@ -794,6 +829,9 @@ export function SkillsView({
                           const next = renameGroupDraft.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
                           if (next && next !== groupName) {
                             onRenameCategory?.(groupName, next);
+                            setCollapsedGroups((prev) =>
+                              remapCollapsedFolders(prev, groupName, next),
+                            );
                             if (activeGroupFilter === groupName) setActiveGroupFilter(next);
                             if (newCategory === groupName) setNewCategory(next);
                           }
@@ -838,10 +876,15 @@ export function SkillsView({
                           type="button"
                           data-folder-grip={canEditGroup || undefined}
                           onClick={() =>
-                            setCollapsedGroups((p) => ({
-                              ...p,
-                              [groupName]: !p[groupName],
-                            }))
+                            setCollapsedGroups((p) => {
+                              const next = { ...p };
+                              if (next[groupName]) {
+                                delete next[groupName];
+                              } else {
+                                next[groupName] = true;
+                              }
+                              return next;
+                            })
                           }
                           title={
                             canEditGroup
@@ -875,7 +918,7 @@ export function SkillsView({
                           aria-label={`Tambah skill di grup ${groupName}`}
                           onClick={() => {
                             setNewCategory(groupName);
-                            setCollapsedGroups((p) => ({ ...p, [groupName]: false }));
+                            expandCategoryAncestors(groupName);
                             document.getElementById('new-skill-name')?.focus();
                           }}
                           className="p-0.5 text-on-surface-variant hover:text-primary cursor-pointer"
@@ -915,6 +958,9 @@ export function SkillsView({
                             type="button"
                             title={`Hapus folder ${groupName} (skill dipindah ke Umum)`}
                             onClick={() => {
+                              setCollapsedGroups((prev) =>
+                                removeCollapsedFolders(prev, groupName),
+                              );
                               onDeleteCategory?.(groupName);
                               if (activeGroupFilter === groupName) {
                                 setActiveGroupFilter('semua');
@@ -1202,7 +1248,7 @@ export function SkillsView({
                     </label>
                     <select
                       id="skill-category-select"
-                      value={currentSkill.category || 'Umum'}
+                      value={normalizeFolderPath(currentSkill.category) || NO_FOLDER}
                       onChange={(e) =>
                         updateField({ category: e.target.value })
                       }

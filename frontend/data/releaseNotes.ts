@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.28',
+    title: 'Simpan State Buka/Tutup Folder di Wiki & Skill Hub',
+    date: '2026-12-18',
+    summary:
+      'Status buka atau tutup (collapse/expand) setiap folder di Vault Wiki maupun Skill Hub kini disimpan otomatis dan tetap terjaga saat berpindah tab, ubah nama/pindah folder, maupun saat aplikasi dibuka ulang.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Persistensi status buka/tutup folder di Wiki & Skill Hub: folder yang ditutup atau dibuka tidak lagi kembali terbuka semua saat berpindah tab atau setelah restart aplikasi.',
+      },
+      {
+        category: 'improved',
+        text: 'Sinkronisasi otomatis saat folder diubah nama (rename), dipindahkan ke folder lain (drag & drop), atau dihapus, serta tetap menampilkan hasil pencarian meski folder dalam keadaan tertutup.',
+      },
+    ],
+  },
+  {
     version: '0.1.27',
     title: 'Lebih ringan, splash baru, dan Skill tanpa folder',
     date: '2026-12-17',

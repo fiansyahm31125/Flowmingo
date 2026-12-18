@@ -116,3 +116,91 @@ export function remapNestedPath(
   }
   return cleanCur;
 }
+
+export const WIKI_COLLAPSED_STORAGE_KEY = 'flowmingo.wiki.collapsedFolders.v1';
+export const SKILL_COLLAPSED_STORAGE_KEY = 'flowmingo.skills.collapsedFolders.v1';
+
+export function loadCollapsedFolders(
+  storageKey: string,
+): Record<string, boolean> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, boolean> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      const clean = normalizeFolderPath(key);
+      if (clean && val === true) {
+        out[clean] = true;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCollapsedFolders(
+  storageKey: string,
+  map: Record<string, boolean>,
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const compact: Record<string, boolean> = {};
+    for (const [key, val] of Object.entries(map)) {
+      const clean = normalizeFolderPath(key);
+      if (clean && val === true) {
+        compact[clean] = true;
+      }
+    }
+    window.localStorage.setItem(storageKey, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
+
+export function remapCollapsedFolders(
+  map: Record<string, boolean>,
+  oldPrefix: string,
+  newPrefix: string,
+): Record<string, boolean> {
+  const cleanOld = normalizeFolderPath(oldPrefix);
+  const cleanNew = normalizeFolderPath(newPrefix);
+  if (!cleanOld || !cleanNew || cleanOld === cleanNew) return map;
+  const slashPrefix = `${cleanOld}/`;
+  const next: Record<string, boolean> = {};
+  for (const [key, val] of Object.entries(map)) {
+    if (!val) continue;
+    const cleanKey = normalizeFolderPath(key);
+    if (!cleanKey) continue;
+    if (cleanKey === cleanOld || cleanKey.startsWith(slashPrefix)) {
+      const mapped = remapNestedPath(cleanKey, cleanOld, cleanNew);
+      if (mapped) next[mapped] = true;
+    } else {
+      next[cleanKey] = true;
+    }
+  }
+  return next;
+}
+
+export function removeCollapsedFolders(
+  map: Record<string, boolean>,
+  folderPrefix: string,
+): Record<string, boolean> {
+  const clean = normalizeFolderPath(folderPrefix);
+  if (!clean) return map;
+  const slashPrefix = `${clean}/`;
+  const next: Record<string, boolean> = {};
+  for (const [key, val] of Object.entries(map)) {
+    if (!val) continue;
+    const cleanKey = normalizeFolderPath(key);
+    if (cleanKey && cleanKey !== clean && !cleanKey.startsWith(slashPrefix)) {
+      next[cleanKey] = true;
+    }
+  }
+  return next;
+}

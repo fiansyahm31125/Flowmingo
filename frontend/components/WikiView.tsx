@@ -43,7 +43,12 @@ import {
   collectOrderedFolderPaths,
   type FolderTreeNode,
   listAncestorPaths,
+  loadCollapsedFolders,
   normalizeFolderPath,
+  remapCollapsedFolders,
+  removeCollapsedFolders,
+  saveCollapsedFolders,
+  WIKI_COLLAPSED_STORAGE_KEY,
 } from '../utils/folders';
 import {
   isSafeExternalUrl,
@@ -134,7 +139,12 @@ export function WikiView({
   const [newFolderParent, setNewFolderParent] = useState('');
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [targetFolder, setTargetFolder] = useState('');
-  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>(() =>
+    loadCollapsedFolders(WIKI_COLLAPSED_STORAGE_KEY),
+  );
+  useEffect(() => {
+    saveCollapsedFolders(WIKI_COLLAPSED_STORAGE_KEY, collapsedFolders);
+  }, [collapsedFolders]);
   type DragItem =
     | { kind: 'wiki'; slug: string; label: string }
     | { kind: 'folder'; folder: string; label: string };
@@ -183,10 +193,14 @@ export function WikiView({
     if (!clean) return;
     setCollapsedFolders((prev) => {
       const next = { ...prev };
+      let changed = false;
       for (const anc of listAncestorPaths(clean)) {
-        next[anc] = false;
+        if (next[anc]) {
+          delete next[anc];
+          changed = true;
+        }
       }
-      return next;
+      return changed ? next : prev;
     });
   }
 
@@ -376,10 +390,30 @@ export function WikiView({
         expandFolderAncestors(target.folder);
       }
     } else if (item.kind === 'folder') {
+      const leafName = item.folder.split('/').pop() || item.folder;
       if (target.kind === 'root') {
         onReorderFolder?.(item.folder, null, 'after');
+        if (leafName !== item.folder) {
+          setCollapsedFolders((prev) =>
+            remapCollapsedFolders(prev, item.folder, leafName),
+          );
+        }
       } else if (target.kind === 'folder') {
         onReorderFolder?.(item.folder, target.folder, target.position);
+        const nextPath =
+          target.position === 'inside'
+            ? `${target.folder}/${leafName}`
+            : (() => {
+                const parent = target.folder.includes('/')
+                  ? target.folder.slice(0, target.folder.lastIndexOf('/'))
+                  : '';
+                return parent ? `${parent}/${leafName}` : leafName;
+              })();
+        if (nextPath !== item.folder) {
+          setCollapsedFolders((prev) =>
+            remapCollapsedFolders(prev, item.folder, nextPath),
+          );
+        }
         if (target.position === 'inside') {
           expandFolderAncestors(target.folder);
         }
@@ -930,7 +964,8 @@ export function WikiView({
 
             const renderFolderNode = (node: FolderTreeNode<WikiPage>) => {
               const folder = node.path;
-              const isCollapsed = Boolean(collapsedFolders[folder]);
+              const isSearching = searchQuery.trim().length > 0;
+              const isCollapsed = isSearching ? false : Boolean(collapsedFolders[folder]);
               const isRenaming = renamingFolder === folder;
               const folderPosition =
                 dropTarget?.kind === 'folder' && dropTarget.folder === folder
@@ -985,10 +1020,15 @@ export function WikiView({
                     <button
                       type="button"
                       onClick={() =>
-                        setCollapsedFolders((prev) => ({
-                          ...prev,
-                          [folder]: !prev[folder],
-                        }))
+                        setCollapsedFolders((prev) => {
+                          const next = { ...prev };
+                          if (next[folder]) {
+                            delete next[folder];
+                          } else {
+                            next[folder] = true;
+                          }
+                          return next;
+                        })
                       }
                       className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
                       aria-label={isCollapsed ? `Buka folder ${folder}` : `Tutup folder ${folder}`}
@@ -1011,6 +1051,9 @@ export function WikiView({
                           const next = normalizeFolderPath(renameDraft);
                           if (next && next !== folder) {
                             onRenameFolder?.(folder, next);
+                            setCollapsedFolders((prev) =>
+                              remapCollapsedFolders(prev, folder, next),
+                            );
                             if (targetFolder === folder) setTargetFolder(next);
                           }
                           setRenamingFolder(null);
@@ -1092,6 +1135,9 @@ export function WikiView({
                               if (targetFolder === folder || targetFolder.startsWith(`${folder}/`)) {
                                 setTargetFolder('');
                               }
+                              setCollapsedFolders((prev) =>
+                                removeCollapsedFolders(prev, folder),
+                              );
                               onDeleteFolder(folder);
                             }}
                             className="p-0.5 text-on-surface-variant hover:text-error cursor-pointer"

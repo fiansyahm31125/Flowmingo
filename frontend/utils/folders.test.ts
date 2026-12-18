@@ -1,11 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildFolderTree,
   collectOrderedFolderPaths,
   listAncestorPaths,
+  loadCollapsedFolders,
   normalizeFolderPath,
+  remapCollapsedFolders,
   remapNestedPath,
+  removeCollapsedFolders,
+  saveCollapsedFolders,
 } from './folders';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('nested folders helper', () => {
   it('normalizes Windows/Unix slashes and trims extra separators', () => {
@@ -38,5 +46,35 @@ describe('nested folders helper', () => {
   it('remaps nested prefix safely without touching sibling names', () => {
     expect(remapNestedPath('UI/Design', 'UI', 'Frontend')).toBe('Frontend/Design');
     expect(remapNestedPath('UI-Kit/Design', 'UI', 'Frontend')).toBe('UI-Kit/Design');
+  });
+
+  it('persists, remaps, and prunes collapsed folder state safely', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+    });
+
+    const key = 'test.collapsed.v1';
+    saveCollapsedFolders(key, {
+      'UI': true,
+      'UI/Design': true,
+      'Develop': false,
+      '': true,
+    });
+    expect(loadCollapsedFolders(key)).toEqual({
+      UI: true,
+      'UI/Design': true,
+    });
+
+    const remapped = remapCollapsedFolders(loadCollapsedFolders(key), 'UI', 'Frontend');
+    expect(remapped).toEqual({
+      Frontend: true,
+      'Frontend/Design': true,
+    });
+
+    expect(removeCollapsedFolders(remapped, 'Frontend')).toEqual({});
   });
 });
