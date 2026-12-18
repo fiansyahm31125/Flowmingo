@@ -23,18 +23,22 @@ export interface GitHubReleasePayload {
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
     version: '0.1.28',
-    title: 'Simpan State Buka/Tutup Folder di Wiki & Skill Hub',
+    title: 'Panel Wiki & Skill Hub Fleksibel (Bebas Ditarik) + Simpan State Folder',
     date: '2026-12-18',
     summary:
-      'Status buka atau tutup (collapse/expand) setiap folder di Vault Wiki maupun Skill Hub kini disimpan otomatis dan tetap terjaga saat berpindah tab, ubah nama/pindah folder, maupun saat aplikasi dibuka ulang.',
+      'Pembatas panel kiri dan kanan di Vault Wiki maupun Skill Hub kini bebas ditarik untuk mengatur lebar/tinggi secara fleksibel, lengkap dengan penyimpanan otomatis status buka/tutup folder.',
     items: [
+      {
+        category: 'new',
+        text: 'Pembatas panel fleksibel (SplitHandle) di Wiki & Skill Hub: seret pemisah antar panel untuk melebarkan atau mengecilkan sidebar (atau klik dua kali untuk reset) dengan ukuran tersimpan otomatis.',
+      },
       {
         category: 'fixed',
         text: 'Persistensi status buka/tutup folder di Wiki & Skill Hub: folder yang ditutup atau dibuka tidak lagi kembali terbuka semua saat berpindah tab atau setelah restart aplikasi.',
       },
       {
         category: 'improved',
-        text: 'Sinkronisasi otomatis saat folder diubah nama (rename), dipindahkan ke folder lain (drag & drop), atau dihapus, serta tetap menampilkan hasil pencarian meski folder dalam keadaan tertutup.',
+        text: 'Sinkronisasi otomatis status folder saat diubah nama (rename), dipindahkan ke folder lain (drag & drop), atau dihapus, serta tetap menampilkan hasil pencarian meski folder tertutup.',
       },
     ],
   },

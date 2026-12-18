@@ -44,6 +44,12 @@ import {
   SKILL_COLLAPSED_STORAGE_KEY,
 } from '../utils/folders';
 import { slugify } from '../utils/graph';
+import {
+  SKILL_SIDEBAR_HEIGHT_KEY,
+  SKILL_SIDEBAR_WIDTH_KEY,
+  SplitHandle,
+  usePersistedSplitSizes,
+} from './SplitHandle';
 
 const DEFAULT_SKILL_GROUPS = ['UI', 'Develop', 'Testing', 'Docs', 'DevOps'];
 /** Internal value for skills without a folder; shown at the tree root. */
@@ -118,6 +124,13 @@ export function SkillsView({
   const [moreOpen, setMoreOpen] = useState(false);
   const [showRawPreview, setShowRawPreview] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const split = usePersistedSplitSizes({
+    widthKey: SKILL_SIDEBAR_WIDTH_KEY,
+    heightKey: SKILL_SIDEBAR_HEIGHT_KEY,
+    defaultWidth: 300,
+    defaultHeight: 260,
+  });
 
   type SkillDragItem =
     | { kind: 'skill'; id: string; label: string }
@@ -480,12 +493,20 @@ export function SkillsView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto flex flex-col md:flex-row gap-gutter-md flex-1 min-h-0 h-full">
+    <div
+      ref={splitContainerRef}
+      className="w-full max-w-7xl mx-auto flex flex-col md:flex-row flex-1 min-h-0 h-full"
+    >
       {/* Left Sidebar: Skill Catalog */}
       {sidebarOpen && (
+      <>
       <aside
         aria-label="Katalog Skill AI"
-        className="w-full md:w-72 lg:w-80 shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 md:h-full md:min-h-0 max-h-[45vh] md:max-h-none overflow-hidden"
+        style={{
+          ['--pane-w' as string]: `${split.width}px`,
+          ['--pane-h' as string]: `${split.height}px`,
+        }}
+        className="w-full md:w-[var(--pane-w)] md:max-w-[calc(100%-260px)] shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 h-[var(--pane-h)] max-h-[60vh] md:h-full md:min-h-0 md:max-h-none overflow-hidden"
       >
         <div className="flex items-center justify-between gap-2">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -1047,6 +1068,20 @@ export function SkillsView({
           )}
         </div>
       </aside>
+      <SplitHandle
+        containerRef={splitContainerRef}
+        width={split.width}
+        height={split.height}
+        minWidth={split.minWidth}
+        maxWidth={split.maxWidth}
+        minHeight={split.minHeight}
+        maxHeight={split.maxHeight}
+        onChangeWidth={split.setWidth}
+        onChangeHeight={split.setHeight}
+        onReset={split.reset}
+        label="Ubah ukuran panel katalog dan editor skill"
+      />
+      </>
       )}
 
       {/* Main Skill Editor & SKILL.md Exporter */}

@@ -56,6 +56,12 @@ import {
   parseMarkdownBlocks,
   toggleMarkdownCheckboxLine,
 } from '../utils/markdown';
+import {
+  SplitHandle,
+  usePersistedSplitSizes,
+  WIKI_SIDEBAR_HEIGHT_KEY,
+  WIKI_SIDEBAR_WIDTH_KEY,
+} from './SplitHandle';
 
 interface WikiViewProps {
   features: FeatureItem[];
@@ -175,6 +181,13 @@ export function WikiView({
   } | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>('preview');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const split = usePersistedSplitSizes({
+    widthKey: WIKI_SIDEBAR_WIDTH_KEY,
+    heightKey: WIKI_SIDEBAR_HEIGHT_KEY,
+    defaultWidth: 280,
+    defaultHeight: 260,
+  });
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [suggest, setSuggest] = useState<WikiSuggestState | null>(null);
@@ -703,12 +716,20 @@ export function WikiView({
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto flex flex-col md:flex-row gap-gutter-md flex-1 min-h-0 h-full">
+    <div
+      ref={splitContainerRef}
+      className="w-full max-w-7xl mx-auto flex flex-col md:flex-row flex-1 min-h-0 h-full"
+    >
       {/* Left Sidebar: Wiki Vault Explorer */}
       {sidebarOpen && (
+      <>
       <aside
         aria-label="Daftar halaman wiki"
-        className="w-full md:w-64 lg:w-72 shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 md:h-full md:min-h-0 max-h-[42vh] md:max-h-none overflow-hidden"
+        style={{
+          ['--pane-w' as string]: `${split.width}px`,
+          ['--pane-h' as string]: `${split.height}px`,
+        }}
+        className="w-full md:w-[var(--pane-w)] md:max-w-[calc(100%-260px)] shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 h-[var(--pane-h)] max-h-[60vh] md:h-full md:min-h-0 md:max-h-none overflow-hidden"
       >
         <div className="flex items-center justify-between gap-1">
           <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
@@ -1212,6 +1233,20 @@ export function WikiView({
           )}
         </div>
       </aside>
+      <SplitHandle
+        containerRef={splitContainerRef}
+        width={split.width}
+        height={split.height}
+        minWidth={split.minWidth}
+        maxWidth={split.maxWidth}
+        minHeight={split.minHeight}
+        maxHeight={split.maxHeight}
+        onChangeWidth={split.setWidth}
+        onChangeHeight={split.setHeight}
+        onReset={split.reset}
+        label="Ubah ukuran panel sidebar dan editor wiki"
+      />
+      </>
       )}
 
       {/* Main Editor & Preview */}
