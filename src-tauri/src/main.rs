@@ -159,6 +159,32 @@ fn load_window_bounds(path: &Path) -> WindowBounds {
         .unwrap_or_default()
 }
 
+/// Windows only: lower or restore WebView2's memory target. Low makes the browser/renderer
+/// processes trim their working set (like Edge's sleeping tabs); restored on focus.
+#[cfg(windows)]
+fn set_webview_low_memory(win: &WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows::core::Interface;
+    let _ = win.with_webview(move |webview| unsafe {
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                };
+                let _ = core19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_webview_low_memory(_win: &WebviewWindow, _low: bool) {}
+
 fn apply_proper_window_bounds(win: &WebviewWindow, bounds: &WindowBounds) -> (f64, f64, f64) {
     if let Ok(Some(monitor)) = win.current_monitor() {
         let work = monitor.work_area();
@@ -934,6 +960,10 @@ fn main() {
                 let bounds_file_ev = bounds_file.clone();
 
                 main_win.on_window_event(move |event| {
+                    // Ask WebView2 to trim its memory while the window is in the background.
+                    if let WindowEvent::Focused(focused) = event {
+                        set_webview_low_memory(&win_ref, !*focused);
+                    }
                     if let WindowEvent::Resized(phys) = event {
                         if phys.width == 0 || phys.height == 0 {
                             return;

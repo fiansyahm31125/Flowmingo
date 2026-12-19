@@ -1,6 +1,6 @@
 [package]
 name = "flowmingo"
-version = "0.1.29"
+version = "0.1.30"
 edition = "2024"
 license = "MIT"
 build = "build.rs"
@@ -22,3 +22,14 @@ base64 = "0.22"
 getrandom = "0.4"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+# Same versions Tauri already pulls in; used to ask WebView2 to trim memory when unfocused.
+webview2-com = "0.39"
+windows = "0.62"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

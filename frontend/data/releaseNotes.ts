@@ -22,6 +22,19 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.30',
+    title: 'Jauh lebih hemat RAM',
+    date: '2026-12-20',
+    summary:
+      'Pemakaian memori turun dari sekitar 437 MB menjadi sekitar 277 MB saat dibuka, dan sekitar 100 MB saat jendela tidak sedang dipakai.',
+    items: [
+      { category: 'improved', text: 'Memori WebView2 otomatis dipangkas saat jendela tidak fokus atau diminimalkan, dan dikembalikan saat Anda kembali ke Flowmingo.' },
+      { category: 'improved', text: 'Opsi browser engine dihemat: proses GPU digabung ke proses utama, layanan latar (sinkronisasi, pembaruan komponen, ekstensi) dimatikan, dan heap JavaScript dibatasi.' },
+      { category: 'improved', text: 'Workspace tidak lagi disalin ganda ke localStorage di aplikasi desktop, sehingga memori dan penulisan disk berkurang.' },
+      { category: 'improved', text: 'Build rilis dioptimalkan untuk ukuran: file aplikasi turun dari sekitar 16 MB menjadi sekitar 11 MB.' },
+    ],
+  },
+  {
     version: '0.1.29',
     title: 'Audit keamanan & stabilitas data',
     date: '2026-12-19',

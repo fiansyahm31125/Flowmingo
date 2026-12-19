@@ -161,8 +161,16 @@ export async function savePersistedState(state: FlowmingoWorkspaceState): Promis
   if (isDesktopRuntime()) {
     try {
       await invoke('save_state', { state });
+      // The desktop store is authoritative; a duplicate multi-MB copy in localStorage only
+      // costs WebView memory and disk writes. Drop any stale mirror from older versions.
+      try {
+        window.localStorage.removeItem(LOCAL_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      return;
     } catch {
-      // Keep localStorage mirror updated below
+      // Keep localStorage mirror updated below as a fallback
     }
   } else if (webMirrorDetected) {
     try {
