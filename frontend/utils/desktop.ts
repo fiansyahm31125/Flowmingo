@@ -56,9 +56,11 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
     return starter;
   }
   const obj = raw as Partial<FlowmingoWorkspaceState>;
-  const hasFeatures = Array.isArray(obj.features) && obj.features.length > 0;
-  const hasWikis = Array.isArray(obj.wikis) && obj.wikis.length > 0;
-  const hasSkills = Array.isArray(obj.skills) && obj.skills.length > 0;
+  // An explicitly empty list is a real user choice (deleted everything / new project);
+  // only fall back to starter data when the field is missing or malformed.
+  const hasFeatures = Array.isArray(obj.features);
+  const hasWikis = Array.isArray(obj.wikis);
+  const hasSkills = Array.isArray(obj.skills);
 
   const features = hasFeatures
     ? obj.features!.map((f) => ({

@@ -54,7 +54,7 @@ export function FeatureDetailModal({
   const [description, setDescription] = useState(feature.description);
   const [module, setModule] = useState(feature.module);
   const [projectId, setProjectId] = useState<string>(
-    feature.projectId ?? projects[0]?.id ?? '',
+    feature.projectId ?? '',
   );
   const [status, setStatus] = useState<FeatureStatus>(feature.status);
   const [priority, setPriority] = useState<FeaturePriority>(
@@ -152,7 +152,11 @@ export function FeatureDetailModal({
       aria-modal="true"
       aria-labelledby="feature-detail-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-gutter-lg"
-      onClick={onClose}
+      onClick={(e) => {
+        // Only a click on the dimmed backdrop itself closes; clicks bubbling from the
+        // nested file preview or from a drag that ended here must not discard edits.
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <form
         onSubmit={handleSubmit}

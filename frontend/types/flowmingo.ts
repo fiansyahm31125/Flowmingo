@@ -110,6 +110,7 @@ export interface SavedProjectSnapshot {
   features: FeatureItem[];
   wikis: WikiPage[];
   skills: SkillItem[];
+  wikiFolders?: string[];
   mcpLogs: McpActivityEntry[];
   updatedAt: string;
 }

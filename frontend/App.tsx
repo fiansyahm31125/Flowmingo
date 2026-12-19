@@ -145,15 +145,19 @@ export default function App({
   });
   const [announcement, setAnnouncement] = useState('');
 
+  const [featureFocus, setFeatureFocus] = useState<{ id: string; nonce: number } | null>(null);
+  const [skillFocus, setSkillFocus] = useState<{ id: string; nonce: number } | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const authModeRef = useRef(authMode);
   authModeRef.current = authMode;
   const driveSessionRef = useRef(driveSession);
   driveSessionRef.current = driveSession;
-  const lastSavedDigestRef = useRef<string>(
-    initialWorkspace ? JSON.stringify(initialWorkspace) : '',
-  );
+  // Lazy init: JSON.stringify of the whole workspace must not run on every render.
+  const lastSavedDigestRef = useRef<string | null>(null);
+  if (lastSavedDigestRef.current === null) {
+    lastSavedDigestRef.current = initialWorkspace ? JSON.stringify(initialWorkspace) : '';
+  }
 
   useEffect(() => {
     let active = true;
@@ -188,12 +192,21 @@ export default function App({
     };
   }, [initialWorkspace, initialAuthMode]);
 
-  // Debounced: serializing the whole workspace on every keystroke made typing laggy.
+  // Debounced (400ms) with a 1.5s max wait: saving on every keystroke made typing laggy,
+  // but a pure trailing debounce left the backend copy stale for a whole typing burst.
+  const dirtySinceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!hydrated) return;
-    const timer = window.setTimeout(() => {
-      void savePersistedState(state);
-    }, 400);
+    const now = Date.now();
+    if (dirtySinceRef.current === null) dirtySinceRef.current = now;
+    const waited = now - dirtySinceRef.current;
+    const timer = window.setTimeout(
+      () => {
+        dirtySinceRef.current = null;
+        void savePersistedState(state);
+      },
+      Math.max(0, Math.min(400, 1500 - waited)),
+    );
     return () => window.clearTimeout(timer);
   }, [state, hydrated]);
 
@@ -249,9 +262,41 @@ export default function App({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [hydrated]);
 
+  // Flush pending edits (local + Drive) when the window is closed via the title bar / Alt+F4:
+  // beforeunload cannot await Tauri IPC.
+  useEffect(() => {
+    if (!hydrated || !isDesktopRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    try {
+      void getCurrentWindow()
+        .onCloseRequested(async () => {
+          try {
+            await savePersistedState(stateRef.current);
+            await performDriveSave(false);
+          } catch {
+            // Never block closing the window.
+          }
+        })
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // Not running inside Tauri (browser / Web Mode).
+    }
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [hydrated, performDriveSave]);
+
   const handleBeforeUpdateInstall = useCallback(async () => {
     await backupBeforeUpdate(stateRef.current);
-  }, []);
+    // Make sure the Drive copy has the latest edits before the app restarts.
+    await performDriveSave(false).catch(() => {});
+  }, [performDriveSave]);
 
   useEffect(() => {
     onRegisterBeforeUpdate?.(handleBeforeUpdateInstall);
@@ -612,6 +657,13 @@ export default function App({
     announce('Fitur dihapus');
   };
 
+  const uniqueSlug = (base: string, taken: Set<string>): string => {
+    if (!taken.has(base)) return base;
+    let n = 2;
+    while (taken.has(`${base}-${n}`)) n += 1;
+    return `${base}-${n}`;
+  };
+
   const handleUpsertWiki = (page: {
     slug?: string;
     title: string;
@@ -619,14 +671,20 @@ export default function App({
     folder?: string;
     tags: string[];
   }): string => {
-    const slug = page.slug ? slugify(page.slug) : slugify(page.title);
+    // No slug = creating a page: never overwrite an existing page that has the same title.
+    const slug = page.slug
+      ? slugify(page.slug)
+      : uniqueSlug(
+          slugify(page.title),
+          new Set(stateRef.current.wikis.map((w) => w.slug)),
+        );
     const now = new Date().toISOString();
     const cleanFolder = page.folder?.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || '';
     setState((prev) => {
       const exists = prev.wikis.some((w) => w.slug === slug);
       const nextPage: WikiPage = {
         slug,
-        title: page.title || slug,
+        title: page.title.trim() ? page.title : slug,
         content: page.content,
         folder: cleanFolder || undefined,
         tags: page.tags,
@@ -862,14 +920,21 @@ export default function App({
     tags: string[];
     linkedModules: string[];
   }): string => {
-    const id = input.id ? slugify(input.id) : slugify(input.name);
+    // No id = creating a skill: never overwrite an existing skill with the same name.
+    const id = input.id
+      ? slugify(input.id)
+      : uniqueSlug(
+          slugify(input.name),
+          new Set(stateRef.current.skills.map((s) => s.id)),
+        );
     const now = new Date().toISOString();
     const cleanCat = normalizeFolderPath(input.category) || undefined;
     setState((prev) => {
       const exists = prev.skills.some((s) => s.id === id);
       const nextSkill = {
         id,
-        name: input.name.trim() || id,
+        // Keep what the user typed (incl. a trailing space mid-typing); trim only for the emptiness check.
+        name: input.name.trim() ? input.name : id,
         category: cleanCat,
         description: input.description,
         triggers: input.triggers,
@@ -1180,6 +1245,7 @@ export default function App({
         features: prev.features,
         wikis: prev.wikis,
         skills: prev.skills,
+        wikiFolders: prev.wikiFolders,
         mcpLogs: prev.mcpLogs,
         updatedAt: new Date().toISOString(),
       };
@@ -1192,13 +1258,16 @@ export default function App({
         selectedAgent: target.selectedAgent,
         features: target.features,
         wikis: target.wikis,
-        wikiFolders: Array.from(
-          new Set(
-            target.wikis
-              .map((w) => w.folder)
-              .filter((f): f is string => Boolean(f)),
+        projects: prev.projects,
+        wikiFolders:
+          target.wikiFolders ??
+          Array.from(
+            new Set(
+              target.wikis
+                .map((w) => w.folder)
+                .filter((f): f is string => Boolean(f)),
+            ),
           ),
-        ),
         skills: target.skills,
         mcpLogs: target.mcpLogs,
         savedProjects: [currentSnapshot, ...others],
@@ -1229,6 +1298,16 @@ export default function App({
   const handleCreateProject = (name: string) => {
     const clean = name.trim();
     if (!clean) return;
+    const newId = slugify(clean);
+    const cur = stateRef.current;
+    if (
+      newId === slugify(cur.projectName) ||
+      (cur.savedProjects ?? []).some((p) => p.id === newId)
+    ) {
+      // Same id would silently replace an existing project snapshot.
+      announce(`Nama proyek "${clean}" sudah dipakai`);
+      return;
+    }
     setState((prev) => {
       const currentSnapshot: SavedProjectSnapshot = {
         id: slugify(prev.projectName),
@@ -1238,6 +1317,7 @@ export default function App({
         features: prev.features,
         wikis: prev.wikis,
         skills: prev.skills,
+        wikiFolders: prev.wikiFolders,
         mcpLogs: prev.mcpLogs,
         updatedAt: new Date().toISOString(),
       };
@@ -1261,6 +1341,7 @@ export default function App({
         ],
         skills: prev.skills,
         mcpLogs: [],
+        projects: prev.projects,
         wikiFolders: [],
         savedProjects: [currentSnapshot, ...others],
         appearance: prev.appearance,
@@ -1481,6 +1562,9 @@ export default function App({
                         onClick={() => {
                           if (driveError.includes('TOKEN_REVOKED:') || !driveConnected) {
                             void handleReconnectOrUpgradeDrive();
+                          } else if (driveSessionRef.current) {
+                            // A transient save error: retry uploading local edits, never discard them.
+                            void performDriveSave(false);
                           } else {
                             void handleReloadFromDrive();
                           }
@@ -1527,6 +1611,7 @@ export default function App({
       >
         {activeTab === 'features' && (
           <FeaturesView
+            focusRequest={featureFocus}
             projectName={state.projectName}
             rootPath={state.rootPath}
             projects={managedProjects}
@@ -1601,6 +1686,7 @@ export default function App({
 
         {activeTab === 'skills' && (
           <SkillsView
+            focusRequest={skillFocus}
             workspaceState={state}
             skills={state.skills}
             skillCategories={state.skillCategories ?? []}
@@ -1769,14 +1855,17 @@ export default function App({
         skills={state.skills}
         onClose={() => setPaletteOpen(false)}
         onSelectFeature={(id) => {
-          setFocusedGraphNodeId(`feature:${id}`);
+          setFeatureFocus({ id, nonce: Date.now() });
           setActiveTab('features');
         }}
         onSelectWiki={(slug) => {
           setSelectedWikiSlug(slug);
           setActiveTab('wiki');
         }}
-        onSelectSkill={() => setActiveTab('skills')}
+        onSelectSkill={(id) => {
+          setSkillFocus({ id, nonce: Date.now() });
+          setActiveTab('skills');
+        }}
         onOpenShareWiki={() => setWikiShareOpen(true)}
         onCopySprintSummary={handleCopySprintSummary}
         onCopyAgentsMd={handleCopyAgentsMd}

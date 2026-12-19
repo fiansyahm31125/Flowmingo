@@ -248,7 +248,15 @@ export function TopBar({
                                     type="button"
                                     aria-label={`Hapus proyek ${proj.projectName}`}
                                     title={`Hapus proyek ${proj.projectName}`}
-                                    onClick={() => onDeleteSavedProject(proj.id)}
+                                    onClick={() => {
+                                      if (
+                                        window.confirm(
+                                          `Hapus proyek tersimpan "${proj.projectName}" beserta fitur, wiki, dan skill-nya? Tindakan ini tidak bisa dibatalkan.`,
+                                        )
+                                      ) {
+                                        onDeleteSavedProject(proj.id);
+                                      }
+                                    }}
                                     className="p-1 rounded text-on-surface-variant hover:text-error cursor-pointer shrink-0"
                                   >
                                     <Trash2 className="w-3 h-3" aria-hidden="true" />

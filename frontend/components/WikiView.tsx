@@ -1,5 +1,6 @@
 import { Fragment, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { CsvInput } from './CsvInput';
 import {
   ArrowLeft,
   ArrowRight,
@@ -732,9 +733,12 @@ export function WikiView({
         className="w-full md:w-[var(--pane-w)] md:max-w-[calc(100%-260px)] shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 h-[var(--pane-h)] max-h-[60vh] md:h-full md:min-h-0 md:max-h-none overflow-hidden"
       >
         <div className="flex items-center justify-between gap-1">
-          <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
-            <BookOpen className="w-4 h-4 text-primary" aria-hidden="true" />
-            <span>Vault Wiki ({wikis.length})</span>
+          <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5 min-w-0 whitespace-nowrap">
+            <BookOpen className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+            <span className="truncate">Vault Wiki</span>
+            <span className="shrink-0 rounded-full bg-surface-container-high px-1.5 py-px font-code text-[11px] text-on-surface-variant">
+              {wikis.length}
+            </span>
           </h1>
           <div className="flex items-center gap-1">
             {onCreateFolder && (
@@ -1152,7 +1156,15 @@ export function WikiView({
                           <button
                             type="button"
                             title={`Hapus folder ${folder} beserta catatannya`}
+                            aria-label={`Hapus folder ${folder} beserta catatannya`}
                             onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `Hapus folder "${folder}" beserta semua catatan di dalamnya? Tindakan ini tidak bisa dibatalkan.`,
+                                )
+                              ) {
+                                return;
+                              }
                               if (targetFolder === folder || targetFolder.startsWith(`${folder}/`)) {
                                 setTargetFolder('');
                               }
@@ -1356,7 +1368,7 @@ export function WikiView({
                     id="wiki-share-btn"
                     type="button"
                     onClick={onOpenShareModal}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-on-primary font-label text-label-sm hover:bg-burnt-orange-glow cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline text-on-surface font-label text-label-sm hover:border-primary/60 hover:text-primary cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Bagikan</span>
@@ -1443,20 +1455,18 @@ export function WikiView({
                 <span className="font-label text-[11px] text-on-surface-variant shrink-0">
                   Tags:
                 </span>
-                <input
-                  type="text"
-                  aria-label="Tags halaman wiki"
-                  value={currentPage.tags.join(', ')}
-                  onChange={(e) =>
+                <CsvInput
+                  key={currentPage.slug}
+                  ariaLabel="Tags halaman wiki"
+                  values={currentPage.tags}
+                  mapItem={(t) => t.replace(/^#/, '')}
+                  onCommit={(tags) =>
                     onUpsertWiki({
                       slug: currentPage.slug,
                       title: currentPage.title,
                       content: currentPage.content,
                       folder: currentPage.folder,
-                      tags: e.target.value
-                        .split(',')
-                        .map((t) => t.trim().replace(/^#/, ''))
-                        .filter(Boolean),
+                      tags,
                     })
                   }
                   placeholder="obsidian, arsitektur, ide..."

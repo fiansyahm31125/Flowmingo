@@ -309,7 +309,41 @@ pub fn resolve_mime_type(path: &str, hinted: Option<&str>) -> &'static str {
     }
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> Result<(String, String, Vec<u8>), String> {
+struct WebRequest {
+    method: String,
+    path: String,
+    host: Option<String>,
+    origin: Option<String>,
+    content_type: Option<String>,
+    body: Vec<u8>,
+}
+
+fn host_is_loopback(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let name = if let Some(rest) = h.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        h.split(':').next().unwrap_or("")
+    };
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// Browsers attach `Origin` to cross-site writes; only loopback pages may talk to us.
+fn origin_is_trusted(origin: Option<&str>) -> bool {
+    match origin {
+        None => true,
+        Some(o) => {
+            let o = o.trim();
+            let rest = o
+                .strip_prefix("http://")
+                .or_else(|| o.strip_prefix("https://"))
+                .unwrap_or("");
+            host_is_loopback(rest.split('/').next().unwrap_or(""))
+        }
+    }
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> Result<WebRequest, String> {
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
     let header_end;
@@ -341,11 +375,21 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<(String, String, Ve
     let path = raw_target.split('?').next().unwrap_or("/").to_owned();
 
     let mut content_len: usize = 0;
+    let mut host = None;
+    let mut origin = None;
+    let mut content_type = None;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("content-length")
-        {
-            content_len = v.trim().parse::<usize>().unwrap_or(0);
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            if key.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse::<usize>().unwrap_or(0);
+            } else if key.eq_ignore_ascii_case("host") {
+                host = Some(v.trim().to_owned());
+            } else if key.eq_ignore_ascii_case("origin") {
+                origin = Some(v.trim().to_owned());
+            } else if key.eq_ignore_ascii_case("content-type") {
+                content_type = Some(v.trim().to_ascii_lowercase());
+            }
         }
     }
     if content_len > MAX_BODY_BYTES {
@@ -364,7 +408,14 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<(String, String, Ve
         body.extend_from_slice(&tmp[..n]);
     }
     body.truncate(content_len);
-    Ok((method, path, body))
+    Ok(WebRequest {
+        method,
+        path,
+        host,
+        origin,
+        content_type,
+        body,
+    })
 }
 
 async fn write_http_response(
@@ -480,8 +531,28 @@ async fn handle_connection(
     mut stream: TcpStream,
     shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let (method, path, body) = read_http_request(&mut stream).await?;
+    let WebRequest {
+        method,
+        path,
+        host,
+        origin,
+        content_type,
+        body,
+    } = read_http_request(&mut stream).await?;
     let head_only = method == "HEAD";
+
+    // Block DNS rebinding (foreign Host) and cross-site requests (foreign Origin).
+    if !host.as_deref().map(host_is_loopback).unwrap_or(true)
+        || !origin_is_trusted(origin.as_deref())
+    {
+        return write_json(
+            &mut stream,
+            403,
+            "Forbidden",
+            &json!({ "error": "Permintaan ditolak." }),
+        )
+        .await;
+    }
 
     match (method.as_str(), path.as_str()) {
         ("GET", "/api/health") => {
@@ -515,6 +586,19 @@ async fn handle_connection(
             write_json(&mut stream, 200, "OK", &snapshot).await
         }
         ("POST", "/api/state") => {
+            // A JSON content type forces a CORS preflight for any cross-site caller.
+            if !content_type
+                .as_deref()
+                .is_some_and(|c| c.starts_with("application/json"))
+            {
+                return write_json(
+                    &mut stream,
+                    415,
+                    "Unsupported Media Type",
+                    &json!({ "error": "Content-Type harus application/json." }),
+                )
+                .await;
+            }
             let parsed: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(_) => {
@@ -528,6 +612,17 @@ async fn handle_connection(
                 }
             };
             let normalized = normalize_workspace_state(parsed);
+            // Identical state = echo of our own broadcast; persisting/notifying again
+            // would bounce between the browser tab and the desktop window forever.
+            let unchanged = manager
+                .mcp_state
+                .state
+                .lock()
+                .map(|g| *g == normalized)
+                .unwrap_or(false);
+            if unchanged {
+                return write_json(&mut stream, 200, "OK", &json!({ "ok": true })).await;
+            }
             if let Ok(mut guard) = manager.mcp_state.state.lock() {
                 *guard = normalized.clone();
                 let _ = manager.mcp_state.persist_locked(&guard);
@@ -643,6 +738,17 @@ pub async fn open_web_mode_url(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_foreign_host_and_origin() {
+        assert!(host_is_loopback("localhost:4325"));
+        assert!(host_is_loopback("[::1]:4325"));
+        assert!(!host_is_loopback("rebind.example:4325"));
+        assert!(origin_is_trusted(None));
+        assert!(origin_is_trusted(Some("http://127.0.0.1:4325")));
+        assert!(!origin_is_trusted(Some("https://evil.example")));
+        assert!(!origin_is_trusted(Some("null")));
+    }
+
     use super::*;
 
     #[tokio::test(flavor = "current_thread")]

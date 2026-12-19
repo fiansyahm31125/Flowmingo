@@ -16,7 +16,7 @@ function forwardToDesktopHttp(rawLine) {
         port: DEFAULT_PORT,
         path: '/mcp',
         method: 'POST',
-        timeout: 1200,
+        timeout: 30000,
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(rawLine, 'utf8'),
@@ -47,8 +47,17 @@ rl.on('line', async (line) => {
         process.stdout.write(`${resp.body.trim()}\n`);
       }
       return;
-    } catch {
-      // Desktop app not running: fall back to direct local store
+    } catch (err) {
+      // Only fall back to the local file when the desktop app is really not running.
+      // On a timeout the app may still be applying the call; running it again locally
+      // would duplicate the change (or be overwritten by the app's next save).
+      const refused = ['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENOTFOUND'].includes(err?.code);
+      if (!refused) {
+        let id = null;
+        try { id = JSON.parse(trimmed)?.id ?? null; } catch { /* keep null */ }
+        process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Flowmingo tidak merespons tepat waktu. Coba lagi.' } })}\n`);
+        return;
+      }
     }
   }
 

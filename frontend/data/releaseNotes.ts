@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.29',
+    title: 'Audit keamanan & stabilitas data',
+    date: '2026-12-19',
+    summary:
+      'Menutup celah akses ke server MCP dan Web Mode dari situs luar, mencegah kehilangan data saat menutup aplikasi atau saat bridge MCP gagal membaca file, serta merapikan Graph dan beberapa input.',
+    items: [
+      { category: 'fixed', text: 'Server MCP dan Web Mode kini hanya menerima permintaan dari localhost; situs web lain tidak bisa lagi membaca atau mengubah workspace.' },
+      { category: 'fixed', text: 'Bridge MCP tidak lagi menimpa workspace dengan data kosong jika file gagal dibaca, dan tidak menjalankan perintah dua kali saat aplikasi lambat merespons.' },
+      { category: 'fixed', text: 'Perubahan yang belum tersimpan kini disimpan sebelum jendela ditutup atau update dipasang; loop simpan antara tab Web Mode dan desktop dihentikan.' },
+      { category: 'fixed', text: 'Daftar kosong tidak lagi memunculkan data contoh; berpindah proyek tidak lagi menghilangkan daftar proyek dan folder wiki.' },
+      { category: 'fixed', text: 'Membuat skill atau catatan bernama sama tidak lagi menimpa yang lama; koma dan spasi pada kolom Trigger, Modul, dan Tags tidak lagi hilang saat mengetik.' },
+      { category: 'fixed', text: '"Sinkron Ulang" setelah gagal simpan kini mengunggah ulang edit Anda, bukan membuangnya.' },
+      { category: 'improved', text: 'Graph mengisi seluruh kanvas dan otomatis pas ke layar; geser latar dan seret node kini berfungsi benar.' },
+      { category: 'improved', text: 'Memilih skill atau fitur dari Command Palette langsung membukanya; hapus folder Wiki dan proyek tersimpan kini meminta konfirmasi.' },
+    ],
+  },
+  {
     version: '0.1.28',
     title: 'Panel Wiki & Skill Hub Fleksibel (Bebas Ditarik) + Simpan State Folder',
     date: '2026-12-18',

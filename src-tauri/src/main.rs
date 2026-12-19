@@ -513,6 +513,10 @@ fn save_state(app: AppHandle, state: Value) -> Result<(), String> {
     if let Some(shared) = app.try_state::<Arc<McpSharedState>>() {
         let res = {
             let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if *guard == normalized {
+                // Nothing changed (e.g. echo of a Web Mode refresh): skip disk write and broadcast.
+                return Ok(());
+            }
             *guard = normalized.clone();
             shared.persist_locked(&guard)
         };

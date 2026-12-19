@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Compass,
@@ -148,6 +148,24 @@ export function GraphView({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [nodeOverrides, setNodeOverrides] = useState<Record<string, { x: number; y: number }>>({});
+  // Track the canvas aspect so the SVG viewBox fills the whole panel instead of a centered 960x600 box.
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [canvasAspect, setCanvasAspect] = useState(960 / 600);
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) setCanvasAspect(width / height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const viewBox = useMemo(() => {
+    const w = canvasAspect >= 1.6 ? 600 * canvasAspect : 960;
+    const h = canvasAspect >= 1.6 ? 600 : 960 / canvasAspect;
+    return { x: 480 - w / 2, y: 300 - h / 2, w, h };
+  }, [canvasAspect]);
 
   const dragRef = useRef<{
     type: 'pan' | 'node';
@@ -229,13 +247,58 @@ export function GraphView({
     [graph.nodes, nodeOverrides],
   );
 
+  const fitToView = useCallback(
+    (nodes: Array<{ x: number; y: number }>) => {
+      if (nodes.length === 0) {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+      const pad = 70; // room for labels under nodes
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const n of nodes) {
+        minX = Math.min(minX, n.x);
+        maxX = Math.max(maxX, n.x);
+        minY = Math.min(minY, n.y);
+        maxY = Math.max(maxY, n.y);
+      }
+      const bw = maxX - minX + pad * 2;
+      const bh = maxY - minY + pad * 2;
+      const nextZoom = Math.max(
+        0.45,
+        Math.min(1.25, Number(Math.min(viewBox.w / bw, viewBox.h / bh).toFixed(2))),
+      );
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      setZoom(nextZoom);
+      setPan({ x: 480 - cx * nextZoom, y: 300 - cy * nextZoom });
+    },
+    [viewBox.w, viewBox.h],
+  );
+
+  // Fit once per node-set size (first open, nodes added/removed), not on every drag.
+  const fittedForRef = useRef<string>('');
+  useEffect(() => {
+    const key = `${graph.nodes.length}:${Math.round(viewBox.w)}`;
+    if (fittedForRef.current === key) return;
+    fittedForRef.current = key;
+    fitToView(positionedNodes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph.nodes.length, viewBox.w, fitToView]);
+
   const nodeMap = useMemo(() => {
     const map = new Map<string, GraphNode>();
     for (const n of positionedNodes) map.set(n.id, n);
     return map;
   }, [positionedNodes]);
 
-  const activeHighlightId = hoveredId ?? focusedNodeId;
+  // A focused id from another tab (e.g. a feature) may not exist in this graph; ignoring it
+  // keeps every node from being dimmed with no way to clear the selection.
+  const rawActiveId = hoveredId ?? focusedNodeId;
+  const activeHighlightId = rawActiveId && nodeMap.has(rawActiveId) ? rawActiveId : null;
 
   const connectedToActive = useMemo(() => {
     const set = new Set<string>();
@@ -288,8 +351,10 @@ export function GraphView({
   function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
     const drag = dragRef.current;
     if (!drag) return;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
+    // Screen pixels -> SVG units (the viewBox scales with the panel size).
+    const unitsPerPx = viewBox.w / Math.max(1, canvasRef.current?.clientWidth ?? viewBox.w);
+    const dx = (e.clientX - drag.startX) * unitsPerPx;
+    const dy = (e.clientY - drag.startY) * unitsPerPx;
     if (drag.type === 'pan') {
       setPan({ x: drag.origX + dx, y: drag.origY + dy });
     } else if (drag.type === 'node' && drag.nodeId) {
@@ -308,12 +373,12 @@ export function GraphView({
   return (
     <div className="w-full flex flex-col flex-1 min-h-0 h-full overflow-hidden">
       {/* Pure Full-Canvas Obsidian Graph */}
-      <div className="flex-1 min-h-0 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden">
+      <div ref={canvasRef} className="flex-1 min-h-0 rounded-lg bg-surface-container-low border border-outline relative overflow-hidden">
           <svg
             role="img"
             aria-label="Peta graf hubungan antar halaman wiki"
             className="w-full h-full block cursor-grab active:cursor-grabbing select-none"
-            viewBox="0 0 960 600"
+            viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
             onWheel={(e) => {
               e.preventDefault();
               const delta = e.deltaY < 0 ? 0.1 : -0.1;
@@ -373,7 +438,7 @@ export function GraphView({
                 <path d="M 0 2 L 8 5 L 0 8 z" fill="#38BDF8" />
               </marker>
             </defs>
-            <rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#obsidian-dots)" />
+            <rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#obsidian-dots)" pointerEvents="none" />
             <rect x="-3000" y="-3000" width="7000" height="7000" fill="url(#graph-ambient)" pointerEvents="none" />
 
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
@@ -940,11 +1005,11 @@ export function GraphView({
             </button>
             <button
               type="button"
-              aria-label="Reset zoom dan posisi"
+              aria-label="Paskan graph ke layar dan reset posisi node"
+              title="Paskan ke layar"
               onClick={() => {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
                 setNodeOverrides({});
+                fitToView(graph.nodes);
               }}
               className="px-2 py-1 rounded font-code text-label-sm text-on-surface-variant hover:text-on-surface cursor-pointer inline-flex items-center gap-1"
             >

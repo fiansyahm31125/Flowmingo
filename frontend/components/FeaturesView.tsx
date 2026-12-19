@@ -46,6 +46,8 @@ import { FeatureDetailModal } from './FeatureDetailModal';
 import { detectFileKind, FilePreviewModal } from './FilePreviewModal';
 
 interface FeaturesViewProps {
+  /** Select a feature from outside (command palette); `nonce` re-triggers the same id. */
+  focusRequest?: { id: string; nonce: number } | null;
   projectName: string;
   rootPath?: string;
   projects?: ProjectItem[];
@@ -121,6 +123,7 @@ function fileLabel(file: string) {
 }
 
 export function FeaturesView({
+  focusRequest = null,
   projectName,
   rootPath = '',
   projects = [],
@@ -142,7 +145,10 @@ export function FeaturesView({
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
   const [projectFilter, setProjectFilter] = useState<string>('semua');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(focusRequest?.id ?? null);
+  useEffect(() => {
+    if (focusRequest) setSelectedId(focusRequest.id);
+  }, [focusRequest]);
   const [copiedFeatureId, setCopiedFeatureId] = useState<string | null>(null);
   const [editingFeatureId, setEditingFeatureId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<string | null>(null);

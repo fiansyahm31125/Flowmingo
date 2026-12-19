@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SERVER_VERSION = '0.1.28';
+const SERVER_VERSION = '0.1.29';
 const CATALOG = JSON.parse(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'),
 );
@@ -120,22 +120,54 @@ function normalizeState(raw) {
   return obj;
 }
 
-function loadStateFile() {
-  try {
-    if (fs.existsSync(DATA_PATH)) {
-      return normalizeState(JSON.parse(fs.readFileSync(DATA_PATH, 'utf8')));
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function readStateFileWithRetry(file) {
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      lastErr = err;
+      // Windows reports EBUSY/EPERM while another process swaps the file; a half-written
+      // file gives a parse error. Both are usually gone a few ms later.
+      sleepSync(40 * (attempt + 1));
     }
-  } catch {
-    // Fallback to clean state
   }
-  return normalizeState({});
+  throw lastErr;
+}
+
+// Never treat an unreadable file as "empty": the next write would wipe the real workspace.
+function loadStateFile() {
+  if (!fs.existsSync(DATA_PATH)) return normalizeState({});
+  try {
+    return normalizeState(readStateFileWithRetry(DATA_PATH));
+  } catch (primaryErr) {
+    const backup = path.join(path.dirname(DATA_PATH), 'flowmingo_state.backup.json');
+    try {
+      if (fs.existsSync(backup)) return normalizeState(readStateFileWithRetry(backup));
+    } catch {
+      // fall through
+    }
+    throw new Error(
+      `File workspace tidak bisa dibaca (${primaryErr?.message ?? primaryErr}). Perubahan dibatalkan agar data tidak tertimpa.`,
+    );
+  }
 }
 
 function saveStateFile(state) {
   fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
-  const tmpPath = `${DATA_PATH}.tmp`;
+  // Unique temp name: two bridges (e.g. Claude Code + Cursor) must not share one temp file.
+  const tmpPath = `${DATA_PATH}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmpPath, DATA_PATH);
+  try {
+    fs.renameSync(tmpPath, DATA_PATH);
+  } catch (err) {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 function scopeAllowed(state, scope, write) {
@@ -1094,7 +1126,16 @@ export function handleLocalJsonRpc(req, stateArg) {
   if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
 
   const persist = !stateArg;
-  const state = stateArg ? stateArg : loadStateFile();
+  let state;
+  try {
+    state = stateArg ? stateArg : loadStateFile();
+  } catch (err) {
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: { isError: true, content: [{ type: 'text', text: String(err?.message ?? err) }] },
+    };
+  }
   if (stateArg) replaceState(state, normalizeState(state));
 
   if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: toolDefinitions(state) } };

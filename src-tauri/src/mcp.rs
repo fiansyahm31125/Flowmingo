@@ -2087,9 +2087,40 @@ pub fn handle_mcp_jsonrpc(req: &Value, state: &mut Value) -> (Option<Value>, boo
 }
 
 
+/// True when `host` (optionally with `:port`) is a loopback name. Blocks DNS-rebinding
+/// pages that reach 127.0.0.1 under an attacker-controlled hostname.
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let name = if let Some(rest) = h.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        h.split(':').next().unwrap_or("")
+    };
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// True when an `Origin` header comes from a loopback page (or is absent, as with
+/// non-browser MCP clients). Any other website origin is refused.
+fn is_trusted_origin(origin: Option<&str>) -> bool {
+    match origin {
+        None => true,
+        Some(o) => {
+            let o = o.trim();
+            if o.is_empty() || o.eq_ignore_ascii_case("null") {
+                return false;
+            }
+            let rest = o
+                .strip_prefix("http://")
+                .or_else(|| o.strip_prefix("https://"))
+                .unwrap_or(o);
+            is_loopback_host(rest.split('/').next().unwrap_or(""))
+        }
+    }
+}
+
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Accept, Mcp-Session-Id\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
@@ -2097,7 +2128,16 @@ fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str,
     let _ = stream.flush();
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
+struct HttpRequest {
+    method: String,
+    path: String,
+    host: Option<String>,
+    origin: Option<String>,
+    body: Vec<u8>,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Option<HttpRequest> {
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 2048];
     let header_end = loop {
@@ -2122,12 +2162,23 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)
     let path = parts.next()?.to_owned();
 
     let mut content_length: usize = 0;
+    let mut host: Option<String> = None;
+    let mut origin: Option<String> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
+            let key = k.trim();
+            if key.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if key.eq_ignore_ascii_case("host") {
+                host = Some(v.trim().to_owned());
+            } else if key.eq_ignore_ascii_case("origin") {
+                origin = Some(v.trim().to_owned());
             }
         }
+    }
+    // Workspace payloads are small; refuse absurd bodies instead of buffering them.
+    if content_length > 32 * 1024 * 1024 {
+        return None;
     }
 
     let body_start = header_end + 4;
@@ -2141,13 +2192,33 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)
     }
     body.truncate(content_length);
 
-    Some((method, path, body))
+    Some(HttpRequest {
+        method,
+        path,
+        host,
+        origin,
+        body,
+    })
 }
 
 fn handle_client(mut stream: TcpStream, shared: &Arc<McpSharedState>, app: &AppHandle) {
-    let Some((method, path, body)) = read_http_request(&mut stream) else {
+    let Some(HttpRequest {
+        method,
+        path,
+        host,
+        origin,
+        body,
+    }) = read_http_request(&mut stream)
+    else {
         return;
     };
+
+    // The MCP endpoint can read and modify the whole workspace: only loopback callers.
+    let host_ok = host.as_deref().map(is_loopback_host).unwrap_or(true);
+    if !host_ok || !is_trusted_origin(origin.as_deref()) {
+        write_http_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden");
+        return;
+    }
 
     if method == "OPTIONS" {
         write_http_response(&mut stream, "204 No Content", "text/plain", b"");
@@ -2239,6 +2310,19 @@ pub fn start_mcp_server(shared: Arc<McpSharedState>, app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_non_loopback_host_and_origin() {
+        assert!(is_loopback_host("127.0.0.1:4319"));
+        assert!(is_loopback_host("localhost:4319"));
+        assert!(is_loopback_host("[::1]:4319"));
+        assert!(!is_loopback_host("evil.example:4319"));
+        assert!(!is_loopback_host("127.0.0.1.evil.example"));
+        assert!(is_trusted_origin(None));
+        assert!(is_trusted_origin(Some("http://localhost:4325")));
+        assert!(!is_trusted_origin(Some("https://evil.example")));
+        assert!(!is_trusted_origin(Some("null")));
+    }
+
     use super::*;
 
     #[test]

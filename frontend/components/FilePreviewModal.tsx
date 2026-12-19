@@ -166,7 +166,11 @@ export function FilePreviewModal({
       aria-modal="true"
       aria-labelledby="file-preview-title"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-gutter-lg"
-      onClick={onClose}
+      onClick={(e) => {
+        // Don't let the click bubble to a parent modal's backdrop (would close it too).
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         onClick={(e) => e.stopPropagation()}

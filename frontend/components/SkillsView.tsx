@@ -1,5 +1,6 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { CsvInput } from './CsvInput';
 import {
   Check,
   ChevronDown,
@@ -57,6 +58,8 @@ const NO_FOLDER = 'Umum';
 const groupLabel = (grp: string) => (grp === NO_FOLDER ? 'Tanpa folder' : grp);
 
 interface SkillsViewProps {
+  /** Select a skill from outside (command palette); `nonce` re-triggers the same id. */
+  focusRequest?: { id: string; nonce: number } | null;
   workspaceState: FlowmingoWorkspaceState;
   skills: SkillItem[];
   skillCategories?: string[];
@@ -89,6 +92,7 @@ interface SkillsViewProps {
 }
 
 export function SkillsView({
+  focusRequest = null,
   workspaceState,
   skills,
   skillCategories = [],
@@ -102,8 +106,11 @@ export function SkillsView({
   onAnnounce,
 }: SkillsViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(
-    skills[0]?.id ?? null,
+    focusRequest?.id ?? skills[0]?.id ?? null,
   );
+  useEffect(() => {
+    if (focusRequest) setSelectedId(focusRequest.id);
+  }, [focusRequest]);
   const [search, setSearch] = useState('');
   const [activeGroupFilter, setActiveGroupFilter] = useState<string>('semua');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
@@ -509,9 +516,12 @@ export function SkillsView({
         className="w-full md:w-[var(--pane-w)] md:max-w-[calc(100%-260px)] shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 h-[var(--pane-h)] max-h-[60vh] md:h-full md:min-h-0 md:max-h-none overflow-hidden"
       >
         <div className="flex items-center justify-between gap-2">
-          <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-primary" aria-hidden="true" />
-            <span>Skill Hub ({skills.length})</span>
+          <h1 className="font-headline text-title-md text-on-surface flex items-center gap-1.5 min-w-0 whitespace-nowrap">
+            <Sparkles className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+            <span className="truncate">Skill Hub</span>
+            <span className="shrink-0 rounded-full bg-surface-container-high px-1.5 py-px font-code text-[11px] text-on-surface-variant">
+              {skills.length}
+            </span>
           </h1>
           <div className="flex items-center gap-1">
             <button
@@ -1306,18 +1316,11 @@ export function SkillsView({
                     >
                       Trigger (pisahkan koma)
                     </label>
-                    <input
+                    <CsvInput
+                      key={currentSkill.id}
                       id="skill-triggers-input"
-                      type="text"
-                      value={currentSkill.triggers.join(', ')}
-                      onChange={(e) =>
-                        updateField({
-                          triggers: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                      values={currentSkill.triggers}
+                      onCommit={(v) => updateField({ triggers: v })}
                       className="w-full rounded-md bg-surface-container-low border border-outline px-3 py-1.5 font-code text-body-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     />
                   </div>
@@ -1328,18 +1331,11 @@ export function SkillsView({
                     >
                       Modul Terkait (otomatis masuk Prompt AI)
                     </label>
-                    <input
+                    <CsvInput
+                      key={currentSkill.id}
                       id="skill-modules-input"
-                      type="text"
-                      value={currentSkill.linkedModules.join(', ')}
-                      onChange={(e) =>
-                        updateField({
-                          linkedModules: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                      values={currentSkill.linkedModules}
+                      onCommit={(v) => updateField({ linkedModules: v })}
                       className="w-full rounded-md bg-surface-container-low border border-outline px-3 py-1.5 font-code text-body-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     />
                   </div>
@@ -1350,18 +1346,11 @@ export function SkillsView({
                     >
                       Tags
                     </label>
-                    <input
+                    <CsvInput
+                      key={currentSkill.id}
                       id="skill-tags-input"
-                      type="text"
-                      value={currentSkill.tags.join(', ')}
-                      onChange={(e) =>
-                        updateField({
-                          tags: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
+                      values={currentSkill.tags}
+                      onCommit={(v) => updateField({ tags: v })}
                       className="w-full rounded-md bg-surface-container-low border border-outline px-3 py-1.5 font-code text-body-sm text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     />
                   </div>
