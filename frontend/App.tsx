@@ -1616,8 +1616,30 @@ export default function App({
             rootPath={state.rootPath}
             projects={managedProjects}
             features={state.features}
+            screens={state.screens ?? []}
             wikis={state.wikis}
             skills={state.skills}
+            onChangeScreens={(nextScreens) =>
+              setState((prev) => ({ ...prev, screens: nextScreens }))
+            }
+            onConvertScreenToFeature={(featureItem) => {
+              setState((prev) => {
+                const exists = prev.features.some((f) => f.id === featureItem.id);
+                return {
+                  ...prev,
+                  features: exists
+                    ? prev.features.map((f) =>
+                        f.id === featureItem.id ? featureItem : f,
+                      )
+                    : [featureItem, ...prev.features],
+                };
+              });
+              announce(`Feature "${featureItem.title}" disinkronkan dari Planning Mode`);
+            }}
+            onOpenWikiSlug={(slug) => {
+              setSelectedWikiSlug(slug);
+              setActiveTab('wiki');
+            }}
             onAddFeature={handleAddFeature}
             onUpdateFeature={handleUpdateFeature}
             onUpdateFeatureStatus={handleUpdateFeatureStatus}

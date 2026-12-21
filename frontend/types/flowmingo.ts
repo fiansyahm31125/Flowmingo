@@ -21,6 +21,86 @@ export interface FeatureChecklistItem {
   dueDate?: string;
 }
 
+export type ScreenType = 'page' | 'modal' | 'drawer' | 'tab' | 'component';
+
+export type ScreenStatus = 'draft' | 'review' | 'approved' | 'implemented';
+
+export type ScreenAssetState =
+  | 'default'
+  | 'loading'
+  | 'empty'
+  | 'error'
+  | 'success'
+  | 'custom';
+
+export type ScreenViewport = 'desktop' | 'tablet' | 'mobile';
+
+export type ScreenAnnotationElementType =
+  | 'button'
+  | 'input'
+  | 'table'
+  | 'text'
+  | 'badge'
+  | 'nav'
+  | 'media'
+  | 'other';
+
+export interface ScreenAnnotation {
+  id: string;
+  assetId: string;
+  number: number;
+  x: number;
+  y: number;
+  label: string;
+  elementType: ScreenAnnotationElementType;
+  behavior: string;
+  validation?: string | null;
+  apiRef?: string | null;
+  targetScreenId?: string | null;
+}
+
+export interface ScreenAsset {
+  id: string;
+  screenId: string;
+  label: string;
+  state: ScreenAssetState;
+  viewport: ScreenViewport;
+  sourceType: 'upload' | 'paste' | 'url' | 'figma';
+  dataUrl?: string | null;
+  externalUrl?: string | null;
+  isPrimary: boolean;
+  order: number;
+  annotations: ScreenAnnotation[];
+}
+
+export interface ScreenItem {
+  id: string;
+  projectId?: string | null;
+  module: string;
+  type: ScreenType;
+  title: string;
+  slug: string;
+  parentScreenId?: string | null;
+  route?: string | null;
+  triggerLabel?: string | null;
+  summary: string;
+  status: ScreenStatus;
+  priority: FeaturePriority;
+  tags: string[];
+  featureIds: string[];
+  wikiSlug?: string | null;
+  figmaFrameUrl?: string | null;
+  figmaNodeId?: string | null;
+  figmaFrameSize?: string | null;
+  fidelityGoal?: '1:1' | 'reference';
+  dataContract?: string | null;
+  acceptanceCriteria: FeatureChecklistItem[];
+  assets: ScreenAsset[];
+  position: { x: number; y: number };
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type ActiveTab = 'features' | 'graph' | 'wiki' | 'skills' | 'mcp';
 
 export interface AgentOption {
@@ -174,6 +254,7 @@ export interface FlowmingoWorkspaceState {
   selectedAgent: AgentId;
   projects?: ProjectItem[];
   features: FeatureItem[];
+  screens?: ScreenItem[];
   wikis: WikiPage[];
   wikiFolders?: string[];
   skills: SkillItem[];

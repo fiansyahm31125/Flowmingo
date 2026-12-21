@@ -14,6 +14,7 @@ import {
   Film,
   FolderKanban,
   Image as ImageIcon,
+  Layers,
   Music,
   Network,
   Pencil,
@@ -29,6 +30,7 @@ import type {
   FeaturePriority,
   FeatureStatus,
   ProjectItem,
+  ScreenItem,
   SkillItem,
   WikiPage,
 } from '../types/flowmingo';
@@ -44,6 +46,7 @@ import {
 import { buildFeatureWorkPrompt } from '../utils/generators';
 import { FeatureDetailModal } from './FeatureDetailModal';
 import { detectFileKind, FilePreviewModal } from './FilePreviewModal';
+import { PlanningPanel } from './PlanningPanel';
 
 interface FeaturesViewProps {
   /** Select a feature from outside (command palette); `nonce` re-triggers the same id. */
@@ -52,8 +55,12 @@ interface FeaturesViewProps {
   rootPath?: string;
   projects?: ProjectItem[];
   features: FeatureItem[];
+  screens?: ScreenItem[];
   wikis?: WikiPage[];
   skills?: SkillItem[];
+  onChangeScreens?: (next: ScreenItem[]) => void;
+  onConvertScreenToFeature?: (feature: FeatureItem, screenId: string) => void;
+  onOpenWikiSlug?: (slug: string) => void;
   onAddFeature: (input: {
     title: string;
     module: string;
@@ -128,8 +135,12 @@ export function FeaturesView({
   rootPath = '',
   projects = [],
   features,
+  screens = [],
   wikis = [],
   skills = [],
+  onChangeScreens,
+  onConvertScreenToFeature,
+  onOpenWikiSlug,
   onAddFeature,
   onUpdateFeature,
   onUpdateFeatureStatus,
@@ -141,6 +152,7 @@ export function FeaturesView({
   onCopySprintSummary,
 }: FeaturesViewProps) {
   const [query, setQuery] = useState('');
+  const [featureViewMode, setFeatureViewMode] = useState<'tree' | 'planning'>('tree');
   const [statusFilter, setStatusFilter] = useState<FeatureStatus | 'semua'>('semua');
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
   const [projectFilter, setProjectFilter] = useState<string>('semua');
@@ -363,6 +375,72 @@ export function FeaturesView({
   const ghostBtn =
     'inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-md border border-outline-variant bg-surface-container text-on-surface font-label text-label-md hover:border-primary/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 
+  const viewModeToggle = onChangeScreens ? (
+    <div
+      role="group"
+      aria-label="Mode tampilan tab Fitur"
+      className="inline-flex items-center rounded-md bg-surface-container border border-outline p-0.5 shrink-0"
+    >
+      <button
+        type="button"
+        aria-pressed={featureViewMode === 'tree'}
+        onClick={() => setFeatureViewMode('tree')}
+        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded font-label text-label-sm cursor-pointer transition-colors ${
+          featureViewMode === 'tree'
+            ? 'bg-primary text-on-primary'
+            : 'text-on-surface-variant hover:text-on-surface'
+        }`}
+      >
+        <span>Pohon Fitur</span>
+        <span className="font-code text-[10px] opacity-80">{features.length}</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={featureViewMode === 'planning'}
+        onClick={() => setFeatureViewMode('planning')}
+        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded font-label text-label-sm cursor-pointer transition-colors ${
+          featureViewMode === 'planning'
+            ? 'bg-primary text-on-primary'
+            : 'text-on-surface-variant hover:text-on-surface'
+        }`}
+      >
+        <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+        <span>Planning</span>
+        <span className="font-code text-[10px] opacity-80">{screens.length}</span>
+      </button>
+    </div>
+  ) : null;
+
+  if (featureViewMode === 'planning' && onChangeScreens) {
+    return (
+      <div className="w-full flex flex-col gap-gutter-sm h-full min-h-0">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div>
+            <h1 className="font-headline text-headline-md text-on-surface">
+              Fitur · Planning Mode
+            </h1>
+            <p className="font-body text-body-sm text-on-surface-variant">
+              {projectName} · {screens.length} screen (page, modal, drawer, komponen)
+            </p>
+          </div>
+          {viewModeToggle}
+        </div>
+        <div className="flex-1 min-h-0 flex">
+          <PlanningPanel
+            projectName={projectName}
+            projects={projects}
+            features={features}
+            wikis={wikis}
+            screens={screens}
+            onChangeScreens={onChangeScreens}
+            onConvertScreenToFeature={onConvertScreenToFeature}
+            onOpenWikiSlug={onOpenWikiSlug}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full flex flex-col lg:flex-row gap-gutter-lg lg:h-full lg:min-h-0">
       {/* ───────── Main column ───────── */}
@@ -375,6 +453,7 @@ export function FeaturesView({
               {projectName} · {features.length} fitur dalam {rootCount} root
             </p>
           </div>
+          {viewModeToggle}
           {onOpenProjectManager && (
             <button type="button" onClick={onOpenProjectManager} className={ghostBtn}>
               <FolderKanban className="w-4 h-4 text-primary" aria-hidden="true" />

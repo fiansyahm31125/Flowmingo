@@ -110,6 +110,7 @@ export function normalizeLoadedWorkspaceState(raw: unknown): FlowmingoWorkspaceS
     selectedAgent: obj.selectedAgent ?? starter.selectedAgent,
     projects,
     features,
+    screens: Array.isArray(obj.screens) ? obj.screens : [],
     wikis: hasWikis ? obj.wikis! : starter.wikis,
     wikiFolders: Array.isArray(obj.wikiFolders)
       ? obj.wikiFolders.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)

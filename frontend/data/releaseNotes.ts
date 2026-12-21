@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.31',
+    title: 'Planning Mode di Tab Fitur (Target Figma 1:1) & Lisensi MIT',
+    date: '2026-12-21',
+    summary:
+      'Menambahkan Planning Mode per page/modal langsung di dalam Tab Fitur tanpa mengubah tab lain, lengkap dengan target frame Figma 1:1, mockup multi-state, anotasi pin bernomor, Flow Board, serta file lisensi MIT.',
+    items: [
+      {
+        category: 'new',
+        text: 'Mode Planning di dalam Tab Fitur (toggle Pohon Fitur | Planning): rancang screen bertipe page, modal, drawer, tab, dan component dengan sub-tampilan Tree View & Flow Board (kartu bisa digeser + panah otomatis).',
+      },
+      {
+        category: 'new',
+        text: 'Target Frame Figma 1:1 pada setiap screen: tempel URL frame Figma untuk otomatis mengekstrak node-id, atur ukuran frame, dan tandai target fidelity 1:1 agar ikut terbawa di export Markdown Spec.',
+      },
+      {
+        category: 'new',
+        text: 'Mockup multi-state (upload terkompresi WebP, paste Ctrl+V, URL/Figma), pin anotasi bernomor (x, y persentase) dengan targetScreenId, Acceptance Criteria checklist, Salin Spec MD, dan konversi idempoten ke Feature.',
+      },
+      {
+        category: 'new',
+        text: 'Menambahkan file LICENSE (MIT License) pada root repositori Flowmingo.',
+      },
+    ],
+  },
+  {
     version: '0.1.30',
     title: 'Jauh lebih hemat RAM',
     date: '2026-12-20',

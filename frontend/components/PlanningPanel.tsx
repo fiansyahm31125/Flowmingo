@@ -1,0 +1,1809 @@
+import {
+  type ClipboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  Check,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  ClipboardPaste,
+  Copy,
+  ExternalLink,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Link2,
+  ListTree,
+  MapPin,
+  Plus,
+  Search,
+  Sparkles,
+  Square,
+  Star,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  FeatureItem,
+  FeaturePriority,
+  ProjectItem,
+  ScreenAnnotation,
+  ScreenAnnotationElementType,
+  ScreenAsset,
+  ScreenAssetState,
+  ScreenItem,
+  ScreenStatus,
+  ScreenType,
+  ScreenViewport,
+  WikiPage,
+} from '../types/flowmingo';
+import { copyToClipboard } from '../utils/desktop';
+import { loadCollapsedFolders, saveCollapsedFolders } from '../utils/folders';
+import { slugify } from '../utils/graph';
+import {
+  buildFeatureFromScreen,
+  buildScreenTree,
+  clampPercent,
+  compressImageFileToDataUrl,
+  countScreenAnnotations,
+  createAnnotationId,
+  createAssetId,
+  createScreenId,
+  formatPlanningSpecMarkdown,
+  getPlanningEdges,
+  getPrimaryAsset,
+  isSafeAssetUrl,
+  parseFigmaFrameUrl,
+  PLANNING_COLLAPSED_STORAGE_KEY,
+  removeScreenCascade,
+  renumberAnnotations,
+  SCREEN_STATUS_LABELS,
+  SCREEN_STATUSES,
+  SCREEN_TYPE_LABELS,
+  SCREEN_TYPES,
+  type ScreenTreeNode,
+} from '../utils/planning';
+import { SplitHandle, usePersistedSplitSizes } from './SplitHandle';
+
+const PLANNING_SIDEBAR_WIDTH_KEY = 'flowmingo.planning.sidebarWidth.v1';
+const PLANNING_SIDEBAR_HEIGHT_KEY = 'flowmingo.planning.sidebarHeight.v1';
+
+const ASSET_STATES: ScreenAssetState[] = [
+  'default',
+  'loading',
+  'empty',
+  'error',
+  'success',
+  'custom',
+];
+
+const VIEWPORTS: ScreenViewport[] = ['desktop', 'tablet', 'mobile'];
+
+const ELEMENT_TYPES: ScreenAnnotationElementType[] = [
+  'button',
+  'input',
+  'table',
+  'text',
+  'badge',
+  'nav',
+  'media',
+  'other',
+];
+
+const STATUS_BADGE: Record<ScreenStatus, string> = {
+  draft: 'bg-surface-container-highest text-on-surface-variant border-outline-variant',
+  review: 'bg-burnt-orange-tint/60 text-on-primary-container border-primary/40',
+  approved: 'bg-[#0C4A6E]/60 text-[#7DD3FC] border-[#38BDF8]/40',
+  implemented: 'bg-success-container text-on-success-container border-success/40',
+};
+
+const TYPE_BADGE: Record<ScreenType, string> = {
+  page: 'bg-primary/15 text-primary border-primary/40',
+  modal: 'bg-surface-container-highest text-on-surface border-outline-variant',
+  drawer: 'bg-surface-container-highest text-on-surface border-outline-variant',
+  tab: 'bg-surface-container-low text-on-surface-variant border-outline',
+  component: 'bg-surface-container-low text-[#7DD3FC] border-[#38BDF8]/30',
+};
+
+interface PlanningPanelProps {
+  projectName: string;
+  projects: ProjectItem[];
+  features: FeatureItem[];
+  wikis: WikiPage[];
+  screens: ScreenItem[];
+  onChangeScreens: (next: ScreenItem[]) => void;
+  onConvertScreenToFeature?: (feature: FeatureItem, screenId: string) => void;
+  onOpenWikiSlug?: (slug: string) => void;
+}
+
+export function PlanningPanel({
+  projectName,
+  projects,
+  features,
+  wikis,
+  screens,
+  onChangeScreens,
+  onConvertScreenToFeature,
+  onOpenWikiSlug,
+}: PlanningPanelProps) {
+  const [subView, setSubView] = useState<'tree' | 'board'>('tree');
+  const [selectedId, setSelectedId] = useState<string | null>(
+    screens[0]?.id ?? null,
+  );
+  const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [pinMode, setPinMode] = useState(false);
+
+  const [query, setQuery] = useState('');
+  const [moduleFilter, setModuleFilter] = useState('semua');
+  const [typeFilter, setTypeFilter] = useState<ScreenType | 'semua'>('semua');
+  const [statusFilter, setStatusFilter] = useState<ScreenStatus | 'semua'>(
+    'semua',
+  );
+  const [collapsedModules, setCollapsedModules] = useState<
+    Record<string, boolean>
+  >(() => loadCollapsedFolders(PLANNING_COLLAPSED_STORAGE_KEY));
+
+  useEffect(() => {
+    saveCollapsedFolders(PLANNING_COLLAPSED_STORAGE_KEY, collapsedModules);
+  }, [collapsedModules]);
+
+  // Quick create form
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftType, setDraftType] = useState<ScreenType>('page');
+  const [draftModule, setDraftModule] = useState('Utama');
+  const [draftParentId, setDraftParentId] = useState('');
+  const [draftRouteOrTrigger, setDraftRouteOrTrigger] = useState('');
+
+  // Asset add form
+  const [showAssetUrlForm, setShowAssetUrlForm] = useState(false);
+  const [assetUrlDraft, setAssetUrlDraft] = useState('');
+  const [assetLabelDraft, setAssetLabelDraft] = useState('');
+  const [assetStateDraft, setAssetStateDraft] =
+    useState<ScreenAssetState>('default');
+  const [assetViewportDraft, setAssetViewportDraft] =
+    useState<ScreenViewport>('desktop');
+  const [assetError, setAssetError] = useState('');
+
+  // Acceptance criteria input
+  const [newAcText, setNewAcText] = useState('');
+  const [copiedSpec, setCopiedSpec] = useState(false);
+  const [convertFeedback, setConvertFeedback] = useState('');
+
+  // Flow board card drag
+  const [dragCard, setDragCard] = useState<{
+    id: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const split = usePersistedSplitSizes({
+    widthKey: PLANNING_SIDEBAR_WIDTH_KEY,
+    heightKey: PLANNING_SIDEBAR_HEIGHT_KEY,
+    defaultWidth: 320,
+    defaultHeight: 260,
+    minWidth: 240,
+    maxWidth: 640,
+  });
+
+  const modules = useMemo(() => {
+    const set = new Set<string>(['semua']);
+    for (const s of screens) {
+      if (s.module.trim()) set.add(s.module.trim());
+    }
+    return [...set];
+  }, [screens]);
+
+  const filteredScreens = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return screens.filter((s) => {
+      if (moduleFilter !== 'semua' && s.module !== moduleFilter) return false;
+      if (typeFilter !== 'semua' && s.type !== typeFilter) return false;
+      if (statusFilter !== 'semua' && s.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        s.module.toLowerCase().includes(q) ||
+        (s.route ?? '').toLowerCase().includes(q) ||
+        (s.triggerLabel ?? '').toLowerCase().includes(q) ||
+        s.summary.toLowerCase().includes(q) ||
+        s.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [screens, query, moduleFilter, typeFilter, statusFilter]);
+
+  const groupedTree = useMemo(() => {
+    const byMod = new Map<string, ScreenItem[]>();
+    for (const s of filteredScreens) {
+      const mod = s.module.trim() || 'Umum';
+      const list = byMod.get(mod) ?? [];
+      list.push(s);
+      byMod.set(mod, list);
+    }
+    return [...byMod.entries()].map(([mod, list]) => ({
+      module: mod,
+      roots: buildScreenTree(list),
+      count: list.length,
+    }));
+  }, [filteredScreens]);
+
+  const currentScreen = useMemo(
+    () =>
+      (selectedId ? screens.find((s) => s.id === selectedId) : null) ??
+      filteredScreens[0] ??
+      screens[0] ??
+      null,
+    [selectedId, screens, filteredScreens],
+  );
+
+  const currentAsset = useMemo(() => {
+    if (!currentScreen || currentScreen.assets.length === 0) return null;
+    return (
+      (activeAssetId
+        ? currentScreen.assets.find((a) => a.id === activeAssetId)
+        : null) ?? getPrimaryAsset(currentScreen)
+    );
+  }, [currentScreen, activeAssetId]);
+
+  const currentPin = useMemo(
+    () =>
+      currentAsset && selectedPinId
+        ? currentAsset.annotations.find((p) => p.id === selectedPinId) ?? null
+        : null,
+    [currentAsset, selectedPinId],
+  );
+
+  const boardEdges = useMemo(
+    () => getPlanningEdges(filteredScreens),
+    [filteredScreens],
+  );
+
+  function updateScreen(id: string, patch: Partial<ScreenItem>) {
+    const now = new Date().toISOString();
+    onChangeScreens(
+      screens.map((s) => (s.id === id ? { ...s, ...patch, updatedAt: now } : s)),
+    );
+  }
+
+  function updateAsset(
+    screenId: string,
+    assetId: string,
+    updater: (asset: ScreenAsset) => ScreenAsset,
+  ) {
+    const screen = screens.find((s) => s.id === screenId);
+    if (!screen) return;
+    updateScreen(screenId, {
+      assets: screen.assets.map((a) => (a.id === assetId ? updater(a) : a)),
+    });
+  }
+
+  function handleCreateScreen(e: React.FormEvent) {
+    e.preventDefault();
+    const title = draftTitle.trim();
+    if (!title) return;
+    const now = new Date().toISOString();
+    const id = createScreenId();
+    const nextPos = {
+      x: 40 + (screens.length % 4) * 240,
+      y: 40 + Math.floor(screens.length / 4) * 180,
+    };
+    const item: ScreenItem = {
+      id,
+      projectId: projects[0]?.id ?? null,
+      module: draftModule.trim() || 'Utama',
+      type: draftType,
+      title,
+      slug: slugify(title),
+      parentScreenId: draftParentId || null,
+      route: draftType === 'page' ? draftRouteOrTrigger.trim() || null : null,
+      triggerLabel:
+        draftType !== 'page' ? draftRouteOrTrigger.trim() || null : null,
+      summary: '',
+      status: 'draft',
+      priority: 'sedang',
+      tags: [],
+      featureIds: [],
+      wikiSlug: null,
+      figmaFrameUrl: null,
+      figmaNodeId: null,
+      figmaFrameSize: null,
+      fidelityGoal: '1:1',
+      dataContract: '',
+      acceptanceCriteria: [],
+      assets: [],
+      position: nextPos,
+      createdAt: now,
+      updatedAt: now,
+    };
+    onChangeScreens([item, ...screens]);
+    setSelectedId(id);
+    setActiveAssetId(null);
+    setSelectedPinId(null);
+    setDraftTitle('');
+    setDraftRouteOrTrigger('');
+    setDraftParentId('');
+    setShowAddForm(false);
+  }
+
+  function handleDeleteScreen(id: string) {
+    const next = removeScreenCascade(screens, id);
+    onChangeScreens(next);
+    if (selectedId === id) {
+      setSelectedId(next[0]?.id ?? null);
+      setActiveAssetId(null);
+      setSelectedPinId(null);
+    }
+  }
+
+  function appendAsset(
+    screen: ScreenItem,
+    assetInput: Omit<ScreenAsset, 'id' | 'screenId' | 'order' | 'annotations'>,
+  ) {
+    const assetId = createAssetId();
+    const nextOrder = screen.assets.length + 1;
+    const shouldPrimary = screen.assets.length === 0 || assetInput.isPrimary;
+    const newAsset: ScreenAsset = {
+      ...assetInput,
+      id: assetId,
+      screenId: screen.id,
+      isPrimary: shouldPrimary,
+      order: nextOrder,
+      annotations: [],
+    };
+    const nextAssets = shouldPrimary
+      ? [...screen.assets.map((a) => ({ ...a, isPrimary: false })), newAsset]
+      : [...screen.assets, newAsset];
+    updateScreen(screen.id, { assets: nextAssets });
+    setActiveAssetId(assetId);
+    setSelectedPinId(null);
+    setAssetError('');
+  }
+
+  async function handleFileSelect(files: FileList | null) {
+    if (!currentScreen || !files || files.length === 0) return;
+    const file = files[0];
+    if (!file.type.startsWith('image/')) {
+      setAssetError('Pilih file gambar (.png, .jpg, .webp, .svg).');
+      return;
+    }
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      if (file.type === 'image/svg+xml') {
+        setAssetError('Demi keamanan, unggah raster (.png/.jpg/.webp) atau gunakan URL eksternal https://.');
+        return;
+      }
+      appendAsset(currentScreen, {
+        label: assetLabelDraft.trim() || file.name.replace(/\.[^.]+$/, ''),
+        state: assetStateDraft,
+        viewport: assetViewportDraft,
+        sourceType: 'upload',
+        dataUrl,
+        externalUrl: null,
+        isPrimary: currentScreen.assets.length === 0,
+      });
+      setAssetLabelDraft('');
+    } catch (err) {
+      setAssetError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handlePaste(e: ClipboardEvent<HTMLDivElement>) {
+    if (!currentScreen) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        try {
+          const dataUrl = await compressImageFileToDataUrl(file);
+          appendAsset(currentScreen, {
+            label:
+              assetLabelDraft.trim() ||
+              `Paste ${assetStateDraft} (${assetViewportDraft})`,
+            state: assetStateDraft,
+            viewport: assetViewportDraft,
+            sourceType: 'paste',
+            dataUrl,
+            externalUrl: null,
+            isPrimary: currentScreen.assets.length === 0,
+          });
+          setAssetLabelDraft('');
+        } catch (err) {
+          setAssetError(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
+    }
+  }
+
+  function handleAddAssetUrl(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentScreen) return;
+    const cleanUrl = assetUrlDraft.trim();
+    if (!isSafeAssetUrl(cleanUrl)) {
+      setAssetError('Masukkan URL gambar https:// yang valid.');
+      return;
+    }
+    const isFigma = cleanUrl.includes('figma.com');
+    appendAsset(currentScreen, {
+      label:
+        assetLabelDraft.trim() ||
+        (isFigma
+          ? `Figma (${assetViewportDraft})`
+          : `${assetStateDraft} (${assetViewportDraft})`),
+      state: assetStateDraft,
+      viewport: assetViewportDraft,
+      sourceType: isFigma ? 'figma' : 'url',
+      dataUrl: null,
+      externalUrl: cleanUrl,
+      isPrimary: currentScreen.assets.length === 0,
+    });
+    setAssetUrlDraft('');
+    setAssetLabelDraft('');
+    setShowAssetUrlForm(false);
+  }
+
+  function handleImageClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (!pinMode || !currentScreen || !currentAsset) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = clampPercent(((e.clientX - rect.left) / Math.max(1, rect.width)) * 100);
+    const y = clampPercent(((e.clientY - rect.top) / Math.max(1, rect.height)) * 100);
+    const nextNum = currentAsset.annotations.length + 1;
+    const pin: ScreenAnnotation = {
+      id: createAnnotationId(),
+      assetId: currentAsset.id,
+      number: nextNum,
+      x,
+      y,
+      label: `Elemen #${nextNum}`,
+      elementType: 'button',
+      behavior: '',
+      validation: null,
+      apiRef: null,
+      targetScreenId: null,
+    };
+    updateAsset(currentScreen.id, currentAsset.id, (a) => ({
+      ...a,
+      annotations: [...a.annotations, pin],
+    }));
+    setSelectedPinId(pin.id);
+  }
+
+  function updatePin(patch: Partial<ScreenAnnotation>) {
+    if (!currentScreen || !currentAsset || !currentPin) return;
+    updateAsset(currentScreen.id, currentAsset.id, (a) => ({
+      ...a,
+      annotations: a.annotations.map((p) =>
+        p.id === currentPin.id ? { ...p, ...patch } : p,
+      ),
+    }));
+  }
+
+  function deletePin(pinId: string) {
+    if (!currentScreen || !currentAsset) return;
+    updateAsset(currentScreen.id, currentAsset.id, (a) => ({
+      ...a,
+      annotations: renumberAnnotations(
+        a.annotations.filter((p) => p.id !== pinId),
+      ),
+    }));
+    if (selectedPinId === pinId) setSelectedPinId(null);
+  }
+
+  function handleCopySpec() {
+    if (!currentScreen) return;
+    const md = formatPlanningSpecMarkdown(currentScreen, screens, features);
+    void copyToClipboard(md);
+    setCopiedSpec(true);
+    window.setTimeout(() => setCopiedSpec(false), 1800);
+  }
+
+  function handleConvertToFeature() {
+    if (!currentScreen || !onConvertScreenToFeature) return;
+    const existing =
+      features.find((f) => currentScreen.featureIds.includes(f.id)) ?? null;
+    const built = buildFeatureFromScreen(currentScreen, existing);
+    onConvertScreenToFeature(built, currentScreen.id);
+    if (!currentScreen.featureIds.includes(built.id)) {
+      updateScreen(currentScreen.id, {
+        featureIds: [...currentScreen.featureIds, built.id],
+      });
+    }
+    setConvertFeedback(
+      existing
+        ? `Feature "${built.title}" diperbarui.`
+        : `Feature "${built.title}" dibuat.`,
+    );
+    window.setTimeout(() => setConvertFeedback(''), 2500);
+  }
+
+  function renderTreeNode(node: ScreenTreeNode) {
+    const s = node.screen;
+    const active = currentScreen?.id === s.id;
+    const pinCount = countScreenAnnotations(s);
+    return (
+      <div key={s.id} className="flex flex-col gap-0.5">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedId(s.id);
+            setActiveAssetId(null);
+            setSelectedPinId(null);
+          }}
+          style={{ paddingLeft: 8 + Math.min(node.depth, 4) * 14 }}
+          className={`w-full text-left pr-2 py-1.5 rounded-md border flex items-center gap-1.5 transition-colors cursor-pointer ${
+            active
+              ? 'bg-surface-container-high border-primary/70 text-on-surface'
+              : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+          }`}
+        >
+          <span
+            className={`px-1 py-0.5 rounded border font-code text-[9px] shrink-0 ${TYPE_BADGE[s.type]}`}
+          >
+            {SCREEN_TYPE_LABELS[s.type]}
+          </span>
+          <span className="flex-1 min-w-0 truncate font-title text-[12px]">
+            {s.title}
+          </span>
+          {pinCount > 0 && (
+            <span className="inline-flex items-center gap-0.5 font-code text-[10px] text-primary shrink-0">
+              <MapPin className="w-2.5 h-2.5" aria-hidden="true" />
+              {pinCount}
+            </span>
+          )}
+        </button>
+        {node.children.map((child) => renderTreeNode(child))}
+      </div>
+    );
+  }
+
+  // Flow Board drag handlers
+  function onBoardPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!dragCard || dragCard.pointerId !== e.pointerId) return;
+    const dx = e.clientX - dragCard.startX;
+    const dy = e.clientY - dragCard.startY;
+    const nextX = Math.max(12, Math.round(dragCard.origX + dx));
+    const nextY = Math.max(12, Math.round(dragCard.origY + dy));
+    onChangeScreens(
+      screens.map((s) =>
+        s.id === dragCard.id ? { ...s, position: { x: nextX, y: nextY } } : s,
+      ),
+    );
+  }
+
+  function onBoardPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!dragCard || dragCard.pointerId !== e.pointerId) return;
+    setDragCard(null);
+  }
+
+  const assetImageSrc = currentAsset
+    ? currentAsset.dataUrl && isSafeAssetUrl(currentAsset.dataUrl)
+      ? currentAsset.dataUrl
+      : currentAsset.externalUrl && isSafeAssetUrl(currentAsset.externalUrl)
+        ? currentAsset.externalUrl
+        : null
+    : null;
+
+  return (
+    <div
+      ref={splitContainerRef}
+      onPaste={(e) => void handlePaste(e)}
+      className="w-full flex flex-col md:flex-row flex-1 min-h-0 h-full"
+    >
+      {/* Left: Tree View / Flow Board */}
+      <div
+        style={{
+          ['--pane-w' as string]: `${split.width}px`,
+          ['--pane-h' as string]: `${split.height}px`,
+        }}
+        className={`shrink-0 rounded-lg bg-surface-container border border-outline p-3 flex flex-col gap-2.5 overflow-hidden ${
+          subView === 'board'
+            ? 'w-full md:w-[58%] h-[360px] md:h-full'
+            : 'w-full md:w-[var(--pane-w)] md:max-w-[calc(100%-320px)] h-[var(--pane-h)] md:h-full'
+        }`}
+      >
+        {/* Top bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="inline-flex items-center rounded bg-surface-container-low border border-outline p-0.5">
+            <button
+              type="button"
+              onClick={() => setSubView('tree')}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-label cursor-pointer ${
+                subView === 'tree'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <ListTree className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tree</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('board')}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-label cursor-pointer ${
+                subView === 'board'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Flow Board</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Screen baru</span>
+          </button>
+        </div>
+
+        {/* Create Screen form */}
+        {showAddForm && (
+          <form
+            onSubmit={handleCreateScreen}
+            className="shrink-0 rounded-md bg-surface-container-low border border-primary/40 p-2.5 flex flex-col gap-2"
+          >
+            <input
+              type="text"
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              placeholder="Nama page / modal (mis. Daftar User)..."
+              autoFocus
+              className="w-full rounded bg-surface-container border border-outline px-2.5 py-1.5 text-body-sm text-on-surface"
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                aria-label="Tipe screen"
+                value={draftType}
+                onChange={(e) => setDraftType(e.target.value as ScreenType)}
+                className="rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+              >
+                {SCREEN_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {SCREEN_TYPE_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={draftModule}
+                onChange={(e) => setDraftModule(e.target.value)}
+                placeholder="Modul (mis. Auth)"
+                className="rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                aria-label="Screen induk"
+                value={draftParentId}
+                onChange={(e) => setDraftParentId(e.target.value)}
+                className="rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+              >
+                <option value="">Induk: Root</option>
+                {screens.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={draftRouteOrTrigger}
+                onChange={(e) => setDraftRouteOrTrigger(e.target.value)}
+                placeholder={
+                  draftType === 'page' ? 'Route (/users)' : 'Trigger (+ Tambah)'
+                }
+                className="rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+              />
+            </div>
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="px-2.5 py-1 rounded border border-outline text-[11px] text-on-surface-variant cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={!draftTitle.trim()}
+                className="px-2.5 py-1 rounded bg-primary text-on-primary text-[11px] font-label cursor-pointer disabled:opacity-50"
+              >
+                Simpan
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Filters */}
+        <div className="shrink-0 flex flex-col gap-1.5">
+          <div className="relative">
+            <Search
+              className="w-3.5 h-3.5 text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari screen, route, modul..."
+              className="w-full rounded bg-surface-container-low border border-outline pl-8 pr-2.5 py-1.5 text-body-sm text-on-surface"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            <select
+              aria-label="Filter modul planning"
+              value={moduleFilter}
+              onChange={(e) => setModuleFilter(e.target.value)}
+              className="rounded bg-surface-container-low border border-outline px-1.5 py-1 text-[10.5px] text-on-surface"
+            >
+              {modules.map((m) => (
+                <option key={m} value={m}>
+                  {m === 'semua' ? 'Modul: All' : m}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter tipe planning"
+              value={typeFilter}
+              onChange={(e) =>
+                setTypeFilter(e.target.value as ScreenType | 'semua')
+              }
+              className="rounded bg-surface-container-low border border-outline px-1.5 py-1 text-[10.5px] text-on-surface"
+            >
+              <option value="semua">Tipe: All</option>
+              {SCREEN_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {SCREEN_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter status planning"
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as ScreenStatus | 'semua')
+              }
+              className="rounded bg-surface-container-low border border-outline px-1.5 py-1 text-[10.5px] text-on-surface"
+            >
+              <option value="semua">Status: All</option>
+              {SCREEN_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {SCREEN_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Sub-view body */}
+        {subView === 'tree' ? (
+          <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pr-1">
+            {groupedTree.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 p-4">
+                <Layers className="w-6 h-6 text-primary" aria-hidden="true" />
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  Belum ada perencanaan screen untuk {projectName}. Klik{' '}
+                  <strong>Screen baru</strong> untuk mulai merancang page atau
+                  modal.
+                </p>
+              </div>
+            ) : (
+              groupedTree.map((grp) => {
+                const isCollapsed = query.trim()
+                  ? false
+                  : Boolean(collapsedModules[grp.module]);
+                return (
+                  <div key={grp.module} className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedModules((prev) => {
+                          const next = { ...prev };
+                          if (next[grp.module]) delete next[grp.module];
+                          else next[grp.module] = true;
+                          return next;
+                        })
+                      }
+                      className="flex items-center gap-1 px-1 py-1 rounded hover:bg-surface-container-low text-left cursor-pointer"
+                    >
+                      {isCollapsed ? (
+                        <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant" />
+                      )}
+                      <span className="font-label text-[11px] text-on-surface uppercase tracking-wider truncate flex-1">
+                        {grp.module}
+                      </span>
+                      <span className="font-code text-[10px] text-on-surface-variant">
+                        {grp.count}
+                      </span>
+                    </button>
+                    {!isCollapsed && (
+                      <div className="flex flex-col gap-0.5">
+                        {grp.roots.map((n) => renderTreeNode(n))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <div
+            onPointerMove={onBoardPointerMove}
+            onPointerUp={onBoardPointerUp}
+            onPointerCancel={() => setDragCard(null)}
+            className="flow-scroll relative flex-1 min-h-0 overflow-auto rounded-md bg-surface-container-low border border-outline"
+          >
+            <div className="relative min-w-[960px] min-h-[600px]">
+              {/* SVG Edges */}
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 w-full h-full"
+              >
+                <defs>
+                  <marker
+                    id="plan-arrow"
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="7"
+                    refY="4"
+                    orient="auto"
+                  >
+                    <path d="M0,0 L8,4 L0,8 Z" fill="#F97316" />
+                  </marker>
+                </defs>
+                {boardEdges.map((edge) => {
+                  const src = filteredScreens.find((s) => s.id === edge.source);
+                  const tgt = filteredScreens.find((s) => s.id === edge.target);
+                  if (!src || !tgt) return null;
+                  const x1 = src.position.x + 190;
+                  const y1 = src.position.y + 52;
+                  const x2 = tgt.position.x;
+                  const y2 = tgt.position.y + 52;
+                  const cx = (x1 + x2) / 2;
+                  return (
+                    <path
+                      key={edge.id}
+                      d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
+                      fill="none"
+                      stroke={edge.kind === 'action' ? '#F97316' : '#64748B'}
+                      strokeWidth={edge.kind === 'action' ? 2 : 1.5}
+                      strokeDasharray={edge.kind === 'parent' ? '4 4' : undefined}
+                      markerEnd="url(#plan-arrow)"
+                    />
+                  );
+                })}
+              </svg>
+
+              {filteredScreens.map((s) => {
+                const primary = getPrimaryAsset(s);
+                const thumb = primary
+                  ? primary.dataUrl && isSafeAssetUrl(primary.dataUrl)
+                    ? primary.dataUrl
+                    : primary.externalUrl && isSafeAssetUrl(primary.externalUrl)
+                      ? primary.externalUrl
+                      : null
+                  : null;
+                const active = currentScreen?.id === s.id;
+                const pinCount = countScreenAnnotations(s);
+                return (
+                  <div
+                    key={s.id}
+                    style={{ left: s.position.x, top: s.position.y, width: 190 }}
+                    onPointerDown={(e) => {
+                      if (!e.isPrimary || e.button !== 0) return;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setSelectedId(s.id);
+                      setActiveAssetId(null);
+                      setSelectedPinId(null);
+                      setDragCard({
+                        id: s.id,
+                        pointerId: e.pointerId,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origX: s.position.x,
+                        origY: s.position.y,
+                      });
+                    }}
+                    className={`absolute rounded-lg border bg-surface-container p-2 cursor-grab active:cursor-grabbing select-none shadow-md transition-colors ${
+                      active
+                        ? 'border-primary shadow-[0_0_16px_-4px_rgba(249,115,22,0.5)]'
+                        : 'border-outline hover:border-outline-variant'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <span
+                        className={`px-1 py-0.5 rounded border font-code text-[9px] ${TYPE_BADGE[s.type]}`}
+                      >
+                        {SCREEN_TYPE_LABELS[s.type]}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full border font-label text-[9px] ${STATUS_BADGE[s.status]}`}
+                      >
+                        {SCREEN_STATUS_LABELS[s.status]}
+                      </span>
+                    </div>
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={s.title}
+                        loading="lazy"
+                        className="w-full h-20 object-cover rounded bg-surface-container-low border border-outline mb-1.5 pointer-events-none"
+                      />
+                    ) : (
+                      <div className="w-full h-16 rounded bg-surface-container-low border border-dashed border-outline flex items-center justify-center mb-1.5">
+                        <ImageIcon className="w-4 h-4 text-on-surface-variant/50" />
+                      </div>
+                    )}
+                    <p className="font-title text-[12px] text-on-surface truncate">
+                      {s.title}
+                    </p>
+                    <div className="flex items-center justify-between text-[10px] text-on-surface-variant mt-0.5">
+                      <span className="font-code truncate">
+                        {s.route || s.triggerLabel || s.module}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-primary shrink-0">
+                        <MapPin className="w-2.5 h-2.5" />
+                        {pinCount}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {subView === 'tree' && (
+        <SplitHandle
+          containerRef={splitContainerRef}
+          width={split.width}
+          height={split.height}
+          minWidth={split.minWidth}
+          maxWidth={split.maxWidth}
+          minHeight={split.minHeight}
+          maxHeight={split.maxHeight}
+          onChangeWidth={split.setWidth}
+          onChangeHeight={split.setHeight}
+          onReset={split.reset}
+          label="Ubah ukuran panel planning dan detail screen"
+        />
+      )}
+
+      {/* Right: Screen Detail, Mockup & Pin Annotations */}
+      <section
+        aria-label="Detail perencanaan screen"
+        className={`flex-1 min-w-0 rounded-lg bg-surface-container border border-outline p-3 sm:p-4 flex flex-col gap-3 overflow-hidden ${
+          subView === 'board' ? 'md:ml-3' : ''
+        }`}
+      >
+        {!currentScreen ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-center gap-2">
+            <Sparkles className="w-7 h-7 text-primary" aria-hidden="true" />
+            <p className="font-title text-title-md text-on-surface">
+              Planning Mode — Per Page &amp; Modal
+            </p>
+            <p className="font-body text-body-sm text-on-surface-variant max-w-md">
+              Rancang tampilan per halaman, modal, drawer, dan state lengkap
+              dengan screenshot/mockup, pin anotasi bernomor, kontrak API, dan
+              acceptance criteria langsung di dalam tab Fitur.
+            </p>
+          </div>
+        ) : (
+          <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-3 pr-1">
+            {/* Header & actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-outline">
+              <div className="flex-1 min-w-[200px]">
+                <input
+                  type="text"
+                  aria-label="Judul screen"
+                  value={currentScreen.title}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, {
+                      title: e.target.value,
+                      slug: slugify(e.target.value),
+                    })
+                  }
+                  className="w-full bg-transparent font-headline text-headline-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded px-1"
+                />
+                <div className="flex flex-wrap items-center gap-1.5 mt-1 px-1">
+                  <select
+                    aria-label="Tipe screen aktif"
+                    value={currentScreen.type}
+                    onChange={(e) =>
+                      updateScreen(currentScreen.id, {
+                        type: e.target.value as ScreenType,
+                      })
+                    }
+                    className={`rounded border px-1.5 py-0.5 font-code text-[10px] ${TYPE_BADGE[currentScreen.type]}`}
+                  >
+                    {SCREEN_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {SCREEN_TYPE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Status screen aktif"
+                    value={currentScreen.status}
+                    onChange={(e) =>
+                      updateScreen(currentScreen.id, {
+                        status: e.target.value as ScreenStatus,
+                      })
+                    }
+                    className={`rounded-full border px-2 py-0.5 font-label text-[10px] ${STATUS_BADGE[currentScreen.status]}`}
+                  >
+                    {SCREEN_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {SCREEN_STATUS_LABELS[st]}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Prioritas screen aktif"
+                    value={currentScreen.priority}
+                    onChange={(e) =>
+                      updateScreen(currentScreen.id, {
+                        priority: e.target.value as FeaturePriority,
+                      })
+                    }
+                    className="rounded border border-outline bg-surface-container-low px-1.5 py-0.5 font-label text-[10px] text-on-surface-variant"
+                  >
+                    <option value="rendah">Prioritas: Rendah</option>
+                    <option value="sedang">Prioritas: Sedang</option>
+                    <option value="tinggi">Prioritas: Tinggi</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopySpec}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-high border border-outline-variant text-on-surface font-label text-[11px] hover:border-primary cursor-pointer"
+                >
+                  {copiedSpec ? (
+                    <Check className="w-3.5 h-3.5 text-success" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedSpec ? 'Tersalin!' : 'Salin Spec MD'}</span>
+                </button>
+                {onConvertScreenToFeature && (
+                  <button
+                    type="button"
+                    onClick={handleConvertToFeature}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-on-primary font-label text-[11px] hover:bg-burnt-orange-glow cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {currentScreen.featureIds.length > 0
+                        ? 'Update Feature'
+                        : 'Jadikan Feature'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Hapus screen ${currentScreen.title}`}
+                  onClick={() => handleDeleteScreen(currentScreen.id)}
+                  className="p-1.5 rounded text-on-surface-variant hover:text-error hover:bg-error/10 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {convertFeedback && (
+              <p
+                role="status"
+                className="px-3 py-1.5 rounded bg-success-container text-on-success-container border border-success/40 text-body-sm"
+              >
+                {convertFeedback}
+              </p>
+            )}
+
+            {/* Metadata row */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <label className="flex flex-col gap-0.5 text-[10.5px] text-on-surface-variant">
+                Modul
+                <input
+                  type="text"
+                  value={currentScreen.module}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, { module: e.target.value })
+                  }
+                  className="rounded bg-surface-container-low border border-outline px-2 py-1 text-body-sm text-on-surface"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[10.5px] text-on-surface-variant">
+                Induk (Parent)
+                <select
+                  value={currentScreen.parentScreenId ?? ''}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, {
+                      parentScreenId: e.target.value || null,
+                    })
+                  }
+                  className="rounded bg-surface-container-low border border-outline px-2 py-1 text-body-sm text-on-surface"
+                >
+                  <option value="">Root (Tidak ada)</option>
+                  {screens
+                    .filter((s) => s.id !== currentScreen.id)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title} ({SCREEN_TYPE_LABELS[s.type]})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-0.5 text-[10.5px] text-on-surface-variant">
+                {currentScreen.type === 'page' ? 'Route' : 'Trigger Action'}
+                <input
+                  type="text"
+                  value={
+                    currentScreen.type === 'page'
+                      ? currentScreen.route ?? ''
+                      : currentScreen.triggerLabel ?? ''
+                  }
+                  onChange={(e) =>
+                    updateScreen(
+                      currentScreen.id,
+                      currentScreen.type === 'page'
+                        ? { route: e.target.value }
+                        : { triggerLabel: e.target.value },
+                    )
+                  }
+                  placeholder={
+                    currentScreen.type === 'page' ? '/users' : 'Klik + Tambah'
+                  }
+                  className="rounded bg-surface-container-low border border-outline px-2 py-1 font-code text-body-sm text-on-surface"
+                />
+              </label>
+              <label className="flex flex-col gap-0.5 text-[10.5px] text-on-surface-variant">
+                Wiki Terkait
+                <div className="flex gap-1">
+                  <select
+                    value={currentScreen.wikiSlug ?? ''}
+                    onChange={(e) =>
+                      updateScreen(currentScreen.id, {
+                        wikiSlug: e.target.value || null,
+                      })
+                    }
+                    className="flex-1 min-w-0 rounded bg-surface-container-low border border-outline px-2 py-1 text-body-sm text-on-surface"
+                  >
+                    <option value="">—</option>
+                    {wikis.map((w) => (
+                      <option key={w.slug} value={w.slug}>
+                        {w.title}
+                      </option>
+                    ))}
+                  </select>
+                  {currentScreen.wikiSlug && onOpenWikiSlug && (
+                    <button
+                      type="button"
+                      title="Buka halaman wiki"
+                      onClick={() => onOpenWikiSlug(currentScreen.wikiSlug!)}
+                      className="px-2 rounded border border-outline text-primary hover:border-primary cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </label>
+            </div>
+
+            {/* Figma 1:1 Frame Target */}
+            <div className="rounded-lg bg-surface-container-low border border-outline p-2.5 flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-label text-[11px] text-on-surface">
+                  <span>Figma Frame Target</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full font-code text-[9.5px] border ${
+                      currentScreen.fidelityGoal === 'reference'
+                        ? 'bg-surface-container-high border-outline text-on-surface-variant'
+                        : 'bg-primary/15 border-primary/40 text-primary'
+                    }`}
+                  >
+                    {currentScreen.fidelityGoal === 'reference' ? 'Referensi' : '1:1 Goal'}
+                  </span>
+                </span>
+                <select
+                  aria-label="Target fidelity implementasi"
+                  value={currentScreen.fidelityGoal ?? '1:1'}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, {
+                      fidelityGoal: e.target.value as '1:1' | 'reference',
+                    })
+                  }
+                  className="rounded bg-surface-container border border-outline px-1.5 py-0.5 text-[10.5px] text-on-surface"
+                >
+                  <option value="1:1">Target: 1:1 Pixel-Accurate</option>
+                  <option value="reference">Target: Referensi Visual</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                <div className="sm:col-span-7 flex gap-1">
+                  <input
+                    type="url"
+                    aria-label="URL Figma Frame"
+                    value={currentScreen.figmaFrameUrl ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const parsed = parseFigmaFrameUrl(val);
+                      updateScreen(currentScreen.id, {
+                        figmaFrameUrl: val || null,
+                        figmaNodeId: parsed?.nodeId ?? currentScreen.figmaNodeId ?? null,
+                      });
+                    }}
+                    placeholder="https://www.figma.com/design/...?node-id=12-34"
+                    className="flex-1 min-w-0 rounded bg-surface-container border border-outline px-2 py-1 font-code text-[11px] text-on-surface"
+                  />
+                  {currentScreen.figmaFrameUrl && isSafeAssetUrl(currentScreen.figmaFrameUrl) && (
+                    <a
+                      href={currentScreen.figmaFrameUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Buka frame di Figma"
+                      className="px-2 rounded border border-outline text-primary hover:border-primary inline-flex items-center justify-center shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  aria-label="Figma Node ID"
+                  value={currentScreen.figmaNodeId ?? ''}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, {
+                      figmaNodeId: e.target.value || null,
+                    })
+                  }
+                  placeholder="node-id (12:34)"
+                  className="sm:col-span-3 rounded bg-surface-container border border-outline px-2 py-1 font-code text-[11px] text-on-surface"
+                />
+                <input
+                  type="text"
+                  aria-label="Ukuran frame Figma"
+                  value={currentScreen.figmaFrameSize ?? ''}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, {
+                      figmaFrameSize: e.target.value || null,
+                    })
+                  }
+                  placeholder="1440x900"
+                  className="sm:col-span-2 rounded bg-surface-container border border-outline px-2 py-1 font-code text-[11px] text-on-surface"
+                />
+              </div>
+            </div>
+
+            {/* Mockup Assets Toolbar */}
+            <div className="rounded-lg bg-surface-container-low border border-outline p-2.5 flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-label text-[11px] text-on-surface">
+                    Mockup &amp; State ({currentScreen.assets.length})
+                  </span>
+                  <select
+                    aria-label="State mockup baru"
+                    value={assetStateDraft}
+                    onChange={(e) =>
+                      setAssetStateDraft(e.target.value as ScreenAssetState)
+                    }
+                    className="rounded bg-surface-container border border-outline px-1.5 py-0.5 text-[10.5px] text-on-surface"
+                  >
+                    {ASSET_STATES.map((st) => (
+                      <option key={st} value={st}>
+                        state: {st}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Viewport mockup baru"
+                    value={assetViewportDraft}
+                    onChange={(e) =>
+                      setAssetViewportDraft(e.target.value as ScreenViewport)
+                    }
+                    className="rounded bg-surface-container border border-outline px-1.5 py-0.5 text-[10.5px] text-on-surface"
+                  >
+                    {VIEWPORTS.map((vp) => (
+                      <option key={vp} value={vp}>
+                        {vp}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleFileSelect(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3 text-primary" />
+                    <span>Upload</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAssetUrlForm((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
+                  >
+                    <Link2 className="w-3 h-3 text-primary" />
+                    <span>URL / Figma</span>
+                  </button>
+                  <span
+                    title="Tempel screenshot langsung dengan Ctrl+V"
+                    className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded border border-dashed border-outline text-[10px] text-on-surface-variant"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                    Ctrl+V
+                  </span>
+                </div>
+              </div>
+
+              {showAssetUrlForm && (
+                <form
+                  onSubmit={handleAddAssetUrl}
+                  className="flex flex-wrap gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={assetLabelDraft}
+                    onChange={(e) => setAssetLabelDraft(e.target.value)}
+                    placeholder="Label (opsional)"
+                    className="w-36 rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+                  />
+                  <input
+                    type="url"
+                    value={assetUrlDraft}
+                    onChange={(e) => setAssetUrlDraft(e.target.value)}
+                    placeholder="https://... (gambar atau link Figma)"
+                    required
+                    className="flex-1 min-w-[200px] rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1 rounded bg-primary text-on-primary text-[11px] font-label cursor-pointer"
+                  >
+                    Tambah
+                  </button>
+                </form>
+              )}
+
+              {assetError && (
+                <p className="text-[11px] text-error">{assetError}</p>
+              )}
+
+              {/* Asset switcher tabs */}
+              {currentScreen.assets.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {currentScreen.assets.map((asset) => {
+                    const active = currentAsset?.id === asset.id;
+                    return (
+                      <div
+                        key={asset.id}
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] ${
+                          active
+                            ? 'bg-primary/15 border-primary text-primary'
+                            : 'bg-surface-container border-outline text-on-surface-variant'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveAssetId(asset.id);
+                            setSelectedPinId(null);
+                          }}
+                          className="cursor-pointer truncate max-w-[160px]"
+                        >
+                          {asset.label} · {asset.state}
+                        </button>
+                        <button
+                          type="button"
+                          title="Jadikan thumbnail utama"
+                          onClick={() =>
+                            updateScreen(currentScreen.id, {
+                              assets: currentScreen.assets.map((a) => ({
+                                ...a,
+                                isPrimary: a.id === asset.id,
+                              })),
+                            })
+                          }
+                          className={`cursor-pointer ${
+                            asset.isPrimary
+                              ? 'text-primary'
+                              : 'text-on-surface-variant/50 hover:text-primary'
+                          }`}
+                        >
+                          <Star className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Hapus mockup"
+                          onClick={() => {
+                            const nextAssets = currentScreen.assets.filter(
+                              (a) => a.id !== asset.id,
+                            );
+                            if (
+                              nextAssets.length > 0 &&
+                              !nextAssets.some((a) => a.isPrimary)
+                            ) {
+                              nextAssets[0] = {
+                                ...nextAssets[0],
+                                isPrimary: true,
+                              };
+                            }
+                            updateScreen(currentScreen.id, {
+                              assets: nextAssets,
+                            });
+                            if (activeAssetId === asset.id) {
+                              setActiveAssetId(null);
+                              setSelectedPinId(null);
+                            }
+                          }}
+                          className="text-on-surface-variant/50 hover:text-error cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <div className="flex-1" />
+                  <button
+                    type="button"
+                    aria-pressed={pinMode}
+                    onClick={() => setPinMode((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-label cursor-pointer ${
+                      pinMode
+                        ? 'bg-primary text-on-primary border-primary'
+                        : 'bg-surface-container border-outline text-on-surface-variant hover:text-primary'
+                    }`}
+                  >
+                    <MapPin className="w-3 h-3" />
+                    <span>{pinMode ? 'Mode Pin Aktif' : 'Tambah Pin'}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Image Canvas + Numbered Pins */}
+              {currentAsset && (
+                <div className="flex flex-col gap-2">
+                  {assetImageSrc && currentAsset.sourceType !== 'figma' ? (
+                    <div
+                      onClick={handleImageClick}
+                      className={`relative rounded-md overflow-hidden border border-outline bg-surface select-none ${
+                        pinMode ? 'cursor-crosshair' : 'cursor-default'
+                      }`}
+                    >
+                      <img
+                        src={assetImageSrc}
+                        alt={currentAsset.label}
+                        className="w-full max-h-[420px] object-contain block mx-auto"
+                      />
+                      {currentAsset.annotations.map((pin) => {
+                        const selected = selectedPinId === pin.id;
+                        return (
+                          <button
+                            key={pin.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedPinId(pin.id);
+                            }}
+                            style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                            title={`#${pin.number} ${pin.label}`}
+                            className={`absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center font-code text-[11px] font-bold border-2 shadow-lg cursor-pointer transition-transform ${
+                              selected
+                                ? 'bg-primary text-on-primary border-white scale-115 z-20'
+                                : 'bg-surface-container-highest text-on-surface border-primary z-10 hover:scale-110'
+                            }`}
+                          >
+                            {pin.number}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : currentAsset.externalUrl ? (
+                    <a
+                      href={currentAsset.externalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-2 px-3 py-2 rounded bg-surface-container border border-outline text-primary text-body-sm hover:border-primary"
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{currentAsset.externalUrl}</span>
+                    </a>
+                  ) : null}
+
+                  {/* Active pin editor */}
+                  {currentPin && (
+                    <div className="rounded-md bg-surface-container border border-primary/50 p-2.5 flex flex-col gap-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-label text-[11px] text-primary">
+                          Pin #{currentPin.number} ({currentPin.x}%,{' '}
+                          {currentPin.y}%)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => deletePin(currentPin.id)}
+                          className="text-[11px] text-error hover:underline cursor-pointer"
+                        >
+                          Hapus pin
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                        <input
+                          type="text"
+                          value={currentPin.label}
+                          onChange={(e) => updatePin({ label: e.target.value })}
+                          placeholder="Label elemen"
+                          className="rounded bg-surface-container-low border border-outline px-2 py-1 text-[11.5px] text-on-surface"
+                        />
+                        <select
+                          value={currentPin.elementType}
+                          onChange={(e) =>
+                            updatePin({
+                              elementType: e.target
+                                .value as ScreenAnnotationElementType,
+                            })
+                          }
+                          className="rounded bg-surface-container-low border border-outline px-2 py-1 text-[11.5px] text-on-surface"
+                        >
+                          {ELEMENT_TYPES.map((et) => (
+                            <option key={et} value={et}>
+                              {et}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={currentPin.targetScreenId ?? ''}
+                          onChange={(e) =>
+                            updatePin({
+                              targetScreenId: e.target.value || null,
+                            })
+                          }
+                          className="rounded bg-surface-container-low border border-outline px-2 py-1 text-[11.5px] text-on-surface"
+                        >
+                          <option value="">Navigasi ke: (Tidak ada)</option>
+                          {screens
+                            .filter((s) => s.id !== currentScreen.id)
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                → {s.title}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={currentPin.behavior}
+                        onChange={(e) =>
+                          updatePin({ behavior: e.target.value })
+                        }
+                        placeholder="Perilaku / interaksi elemen..."
+                        className="rounded bg-surface-container-low border border-outline px-2 py-1 text-[11.5px] text-on-surface resize-y"
+                      />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <input
+                          type="text"
+                          value={currentPin.validation ?? ''}
+                          onChange={(e) =>
+                            updatePin({ validation: e.target.value || null })
+                          }
+                          placeholder="Aturan validasi (opsional)"
+                          className="rounded bg-surface-container-low border border-outline px-2 py-1 text-[11.5px] text-on-surface"
+                        />
+                        <input
+                          type="text"
+                          value={currentPin.apiRef ?? ''}
+                          onChange={(e) =>
+                            updatePin({ apiRef: e.target.value || null })
+                          }
+                          placeholder="API / event (mis. POST /api/users)"
+                          className="rounded bg-surface-container-low border border-outline px-2 py-1 font-code text-[11.5px] text-on-surface"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Annotation summary list */}
+                  {currentAsset.annotations.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      {currentAsset.annotations.map((pin) => {
+                        const target = pin.targetScreenId
+                          ? screens.find((s) => s.id === pin.targetScreenId)
+                          : null;
+                        return (
+                          <button
+                            key={pin.id}
+                            type="button"
+                            onClick={() => setSelectedPinId(pin.id)}
+                            className={`w-full text-left px-2.5 py-1.5 rounded border text-[11.5px] flex items-center gap-2 cursor-pointer ${
+                              selectedPinId === pin.id
+                                ? 'bg-primary/10 border-primary/60 text-on-surface'
+                                : 'bg-surface-container border-outline text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            <span className="w-5 h-5 rounded-full bg-primary/20 text-primary font-code text-[10px] font-bold flex items-center justify-center shrink-0">
+                              {pin.number}
+                            </span>
+                            <span className="font-title truncate">
+                              {pin.label}
+                            </span>
+                            <span className="font-code text-[10px] text-on-surface-variant shrink-0">
+                              {pin.elementType}
+                            </span>
+                            {target && (
+                              <span className="ml-auto text-[10px] text-primary truncate">
+                                → {target.title}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Description & Data Contract */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-1 text-[11px] font-label text-on-surface-variant">
+                Deskripsi &amp; User Flow (Markdown / [[Wikilink]])
+                <textarea
+                  rows={4}
+                  value={currentScreen.summary}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, { summary: e.target.value })
+                  }
+                  placeholder="Jelaskan tujuan layar, alur user, dan edge cases..."
+                  className="rounded-md bg-surface-container-low border border-outline p-2 font-body text-body-sm text-on-surface resize-y"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] font-label text-on-surface-variant">
+                Data / API Contract (opsional)
+                <textarea
+                  rows={4}
+                  value={currentScreen.dataContract ?? ''}
+                  onChange={(e) =>
+                    updateScreen(currentScreen.id, {
+                      dataContract: e.target.value,
+                    })
+                  }
+                  placeholder="GET /api/users?search=&page=1"
+                  className="rounded-md bg-surface-container-low border border-outline p-2 font-code text-[12px] text-on-surface resize-y"
+                />
+              </label>
+            </div>
+
+            {/* Acceptance Criteria Checklist */}
+            <div className="rounded-lg bg-surface-container-low border border-outline p-2.5 flex flex-col gap-2">
+              <span className="font-label text-[11px] text-on-surface">
+                Acceptance Criteria (
+                {currentScreen.acceptanceCriteria.filter((c) => c.done).length}/
+                {currentScreen.acceptanceCriteria.length})
+              </span>
+              <div className="flex flex-col gap-1">
+                {currentScreen.acceptanceCriteria.map((ac) => (
+                  <div
+                    key={ac.id}
+                    className="flex items-center gap-2 text-body-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateScreen(currentScreen.id, {
+                          acceptanceCriteria:
+                            currentScreen.acceptanceCriteria.map((item) =>
+                              item.id === ac.id
+                                ? { ...item, done: !item.done }
+                                : item,
+                            ),
+                        })
+                      }
+                      className="cursor-pointer shrink-0"
+                    >
+                      {ac.done ? (
+                        <CheckSquare className="w-4 h-4 text-success" />
+                      ) : (
+                        <Square className="w-4 h-4 text-on-surface-variant" />
+                      )}
+                    </button>
+                    <span
+                      className={`flex-1 min-w-0 ${
+                        ac.done
+                          ? 'line-through text-on-surface-variant/70'
+                          : 'text-on-surface'
+                      }`}
+                    >
+                      {ac.text}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Hapus kriteria ${ac.text}`}
+                      onClick={() =>
+                        updateScreen(currentScreen.id, {
+                          acceptanceCriteria:
+                            currentScreen.acceptanceCriteria.filter(
+                              (item) => item.id !== ac.id,
+                            ),
+                        })
+                      }
+                      className="text-on-surface-variant/60 hover:text-error cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = newAcText.trim();
+                  if (!clean) return;
+                  updateScreen(currentScreen.id, {
+                    acceptanceCriteria: [
+                      ...currentScreen.acceptanceCriteria,
+                      {
+                        id: `ac_${Date.now().toString(36)}`,
+                        text: clean,
+                        done: false,
+                      },
+                    ],
+                  });
+                  setNewAcText('');
+                }}
+                className="flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={newAcText}
+                  onChange={(e) => setNewAcText(e.target.value)}
+                  placeholder="+ Tambah acceptance criteria..."
+                  className="flex-1 min-w-0 rounded bg-surface-container border border-outline px-2.5 py-1 text-body-sm text-on-surface"
+                />
+                <button
+                  type="submit"
+                  disabled={!newAcText.trim()}
+                  className="px-2.5 py-1 rounded bg-primary text-on-primary text-[11px] font-label cursor-pointer disabled:opacity-50"
+                >
+                  Tambah
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
