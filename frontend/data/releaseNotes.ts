@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.32',
+    title: 'Perbandingan Visual Before (Figma) & After (Hasil Kodingan) ala TestRail PostDove',
+    date: '2026-12-21',
+    summary:
+      'Planning Mode di dalam Tab Fitur kini memakai perbandingan gambar Before (desain Figma) dan After (hasil kodingan) seperti TestRail di PostDove, untuk memudahkan verifikasi kesesuaian 1:1.',
+    items: [
+      {
+        category: 'new',
+        text: 'Slot gambar Before (Desain Figma) dan After (Hasil Kodingan) terpisah pada setiap mockup/state dengan tombol Upload, URL, serta paste Ctrl+V ke slot aktif.',
+      },
+      {
+        category: 'new',
+        text: '4 mode tampilan perbandingan: Before / After (berdampingan), Slider (overlay geser 0–100%), Figma saja (dengan pin anotasi bernomor), dan Hasil saja.',
+      },
+      {
+        category: 'improved',
+        text: 'Export Markdown Spec (Salin Spec MD) kini mencantumkan status dan tautan gambar Before (Figma) maupun After (Hasil Kodingan).',
+      },
+    ],
+  },
+  {
     version: '0.1.31',
     title: 'Planning Mode di Tab Fitur (Target Figma 1:1) & Lisensi MIT',
     date: '2026-12-21',

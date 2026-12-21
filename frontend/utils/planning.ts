@@ -112,6 +112,33 @@ export function parseFigmaFrameUrl(
   }
 }
 
+export function getAssetImageUrl(
+  asset: ScreenAsset | null | undefined,
+  slot: 'before' | 'after' = 'before',
+): string | null {
+  if (!asset) return null;
+  if (slot === 'after') {
+    if (asset.afterDataUrl && isSafeAssetUrl(asset.afterDataUrl)) {
+      return asset.afterDataUrl;
+    }
+    if (asset.afterExternalUrl && isSafeAssetUrl(asset.afterExternalUrl)) {
+      return asset.afterExternalUrl;
+    }
+    return null;
+  }
+  if (asset.dataUrl && isSafeAssetUrl(asset.dataUrl)) {
+    return asset.dataUrl;
+  }
+  if (
+    asset.externalUrl &&
+    asset.sourceType !== 'figma' &&
+    isSafeAssetUrl(asset.externalUrl)
+  ) {
+    return asset.externalUrl;
+  }
+  return null;
+}
+
 export function getPrimaryAsset(screen: ScreenItem): ScreenAsset | null {
   if (!screen.assets.length) return null;
   return (
@@ -340,13 +367,18 @@ export function formatPlanningSpecMarkdown(
   if (screen.assets.length > 0) {
     lines.push('', '## Mockup & Anotasi Komponen');
     for (const asset of [...screen.assets].sort((a, b) => a.order - b.order)) {
+      const hasBefore = Boolean(asset.dataUrl || asset.externalUrl);
+      const hasAfter = Boolean(asset.afterDataUrl || asset.afterExternalUrl);
       lines.push(
         '',
         `### ${asset.label} (${asset.state} · ${asset.viewport})${asset.isPrimary ? ' — Primary' : ''}`,
       );
-      if (asset.externalUrl) {
-        lines.push(`- **Link:** ${asset.externalUrl}`);
-      }
+      lines.push(
+        `- **Before (Figma):** ${hasBefore ? asset.externalUrl || 'Terlampir (gambar lokal)' : 'Belum ada'}`,
+      );
+      lines.push(
+        `- **After (Hasil Kodingan):** ${hasAfter ? asset.afterExternalUrl || 'Terlampir (screenshot lokal)' : 'Belum ada'}`,
+      );
       if (asset.annotations.length === 0) {
         lines.push('- *(Belum ada pin anotasi)*');
       } else {

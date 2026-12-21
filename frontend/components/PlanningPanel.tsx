@@ -55,6 +55,7 @@ import {
   createAssetId,
   createScreenId,
   formatPlanningSpecMarkdown,
+  getAssetImageUrl,
   getPlanningEdges,
   getPrimaryAsset,
   isSafeAssetUrl,
@@ -161,8 +162,11 @@ export function PlanningPanel({
   const [draftParentId, setDraftParentId] = useState('');
   const [draftRouteOrTrigger, setDraftRouteOrTrigger] = useState('');
 
-  // Asset add form
-  const [showAssetUrlForm, setShowAssetUrlForm] = useState(false);
+  // Asset add & Before/After comparison state (PostDove TestRail-style)
+  const [showAssetUrlForm, setShowAssetUrlForm] = useState<'before' | 'after' | null>(null);
+  const [compareMode, setCompareMode] = useState<'split' | 'slider' | 'before' | 'after'>('split');
+  const [sliderPercent, setSliderPercent] = useState(50);
+  const [activePasteSlot, setActivePasteSlot] = useState<'before' | 'after'>('before');
   const [assetUrlDraft, setAssetUrlDraft] = useState('');
   const [assetLabelDraft, setAssetLabelDraft] = useState('');
   const [assetStateDraft, setAssetStateDraft] =
@@ -188,6 +192,7 @@ export function PlanningPanel({
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const afterFileInputRef = useRef<HTMLInputElement | null>(null);
   const split = usePersistedSplitSizes({
     widthKey: PLANNING_SIDEBAR_WIDTH_KEY,
     heightKey: PLANNING_SIDEBAR_HEIGHT_KEY,
@@ -370,11 +375,62 @@ export function PlanningPanel({
     setAssetError('');
   }
 
-  async function handleFileSelect(files: FileList | null) {
+  function applyImageToSlot(
+    screen: ScreenItem,
+    slot: 'before' | 'after',
+    payload: {
+      sourceType: 'upload' | 'paste' | 'url' | 'figma';
+      dataUrl: string | null;
+      externalUrl: string | null;
+      label: string;
+    },
+  ) {
+    if (slot === 'after' && currentAsset) {
+      updateAsset(screen.id, currentAsset.id, (a) => ({
+        ...a,
+        afterSourceType: payload.sourceType === 'figma' ? 'url' : payload.sourceType,
+        afterDataUrl: payload.dataUrl,
+        afterExternalUrl: payload.externalUrl,
+        afterLabel: payload.label,
+      }));
+      setAssetError('');
+      return;
+    }
+    if (slot === 'before' && currentAsset && !showAssetUrlForm) {
+      // Allow replacing empty before slot cleanly when uploading directly
+      const hasBefore = Boolean(currentAsset.dataUrl || currentAsset.externalUrl);
+      if (!hasBefore) {
+        updateAsset(screen.id, currentAsset.id, (a) => ({
+          ...a,
+          sourceType: payload.sourceType,
+          dataUrl: payload.dataUrl,
+          externalUrl: payload.externalUrl,
+          label: payload.label || a.label,
+        }));
+        setAssetError('');
+        return;
+      }
+    }
+    appendAsset(screen, {
+      label: payload.label,
+      state: assetStateDraft,
+      viewport: assetViewportDraft,
+      sourceType: slot === 'before' ? payload.sourceType : 'upload',
+      dataUrl: slot === 'before' ? payload.dataUrl : null,
+      externalUrl: slot === 'before' ? payload.externalUrl : null,
+      afterSourceType: slot === 'after' ? (payload.sourceType === 'figma' ? 'url' : payload.sourceType) : null,
+      afterDataUrl: slot === 'after' ? payload.dataUrl : null,
+      afterExternalUrl: slot === 'after' ? payload.externalUrl : null,
+      afterLabel: slot === 'after' ? payload.label : null,
+      isPrimary: screen.assets.length === 0,
+    });
+  }
+
+  async function handleFileSelect(files: FileList | null, slot: 'before' | 'after' = 'before') {
     if (!currentScreen || !files || files.length === 0) return;
     const file = files[0];
     if (!file.type.startsWith('image/')) {
-      setAssetError('Pilih file gambar (.png, .jpg, .webp, .svg).');
+      setAssetError('Pilih file gambar (.png, .jpg, .webp).');
       return;
     }
     try {
@@ -383,14 +439,14 @@ export function PlanningPanel({
         setAssetError('Demi keamanan, unggah raster (.png/.jpg/.webp) atau gunakan URL eksternal https://.');
         return;
       }
-      appendAsset(currentScreen, {
-        label: assetLabelDraft.trim() || file.name.replace(/\.[^.]+$/, ''),
-        state: assetStateDraft,
-        viewport: assetViewportDraft,
+      applyImageToSlot(currentScreen, slot, {
+        label:
+          assetLabelDraft.trim() ||
+          file.name.replace(/\.[^.]+$/, '') ||
+          (slot === 'after' ? 'Hasil Kodingan' : 'Desain Figma'),
         sourceType: 'upload',
         dataUrl,
         externalUrl: null,
-        isPrimary: currentScreen.assets.length === 0,
       });
       setAssetLabelDraft('');
     } catch (err) {
@@ -409,16 +465,15 @@ export function PlanningPanel({
         e.preventDefault();
         try {
           const dataUrl = await compressImageFileToDataUrl(file);
-          appendAsset(currentScreen, {
+          applyImageToSlot(currentScreen, activePasteSlot, {
             label:
               assetLabelDraft.trim() ||
-              `Paste ${assetStateDraft} (${assetViewportDraft})`,
-            state: assetStateDraft,
-            viewport: assetViewportDraft,
+              (activePasteSlot === 'after'
+                ? `After (${assetStateDraft})`
+                : `Figma ${assetStateDraft} (${assetViewportDraft})`),
             sourceType: 'paste',
             dataUrl,
             externalUrl: null,
-            isPrimary: currentScreen.assets.length === 0,
           });
           setAssetLabelDraft('');
         } catch (err) {
@@ -431,29 +486,28 @@ export function PlanningPanel({
 
   function handleAddAssetUrl(e: React.FormEvent) {
     e.preventDefault();
-    if (!currentScreen) return;
+    if (!currentScreen || !showAssetUrlForm) return;
     const cleanUrl = assetUrlDraft.trim();
     if (!isSafeAssetUrl(cleanUrl)) {
       setAssetError('Masukkan URL gambar https:// yang valid.');
       return;
     }
     const isFigma = cleanUrl.includes('figma.com');
-    appendAsset(currentScreen, {
+    applyImageToSlot(currentScreen, showAssetUrlForm, {
       label:
         assetLabelDraft.trim() ||
-        (isFigma
-          ? `Figma (${assetViewportDraft})`
-          : `${assetStateDraft} (${assetViewportDraft})`),
-      state: assetStateDraft,
-      viewport: assetViewportDraft,
-      sourceType: isFigma ? 'figma' : 'url',
+        (showAssetUrlForm === 'after'
+          ? 'Hasil Kodingan'
+          : isFigma
+            ? `Figma (${assetViewportDraft})`
+            : `${assetStateDraft} (${assetViewportDraft})`),
+      sourceType: showAssetUrlForm === 'before' && isFigma ? 'figma' : 'url',
       dataUrl: null,
       externalUrl: cleanUrl,
-      isPrimary: currentScreen.assets.length === 0,
     });
     setAssetUrlDraft('');
     setAssetLabelDraft('');
-    setShowAssetUrlForm(false);
+    setShowAssetUrlForm(null);
   }
 
   function handleImageClick(e: React.MouseEvent<HTMLDivElement>) {
@@ -589,13 +643,8 @@ export function PlanningPanel({
     setDragCard(null);
   }
 
-  const assetImageSrc = currentAsset
-    ? currentAsset.dataUrl && isSafeAssetUrl(currentAsset.dataUrl)
-      ? currentAsset.dataUrl
-      : currentAsset.externalUrl && isSafeAssetUrl(currentAsset.externalUrl)
-        ? currentAsset.externalUrl
-        : null
-    : null;
+  const assetImageSrc = getAssetImageUrl(currentAsset, 'before');
+  const afterImageSrc = getAssetImageUrl(currentAsset, 'after');
 
   return (
     <div
@@ -1340,32 +1389,58 @@ export function PlanningPanel({
                     accept="image/png,image/jpeg,image/webp"
                     className="hidden"
                     onChange={(e) => {
-                      void handleFileSelect(e.target.files);
+                      void handleFileSelect(e.target.files, 'before');
+                      e.target.value = '';
+                    }}
+                  />
+                  <input
+                    ref={afterFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleFileSelect(e.target.files, 'after');
                       e.target.value = '';
                     }}
                   />
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      setActivePasteSlot('before');
+                      fileInputRef.current?.click();
+                    }}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
                   >
                     <Upload className="w-3 h-3 text-primary" />
-                    <span>Upload</span>
+                    <span>+ Before (Figma)</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowAssetUrlForm((v) => !v)}
+                    onClick={() => {
+                      setActivePasteSlot('after');
+                      afterFileInputRef.current?.click();
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] text-on-surface hover:border-success cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3 text-success" />
+                    <span>+ After (Hasil)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowAssetUrlForm((v) => (v === 'before' ? null : 'before'))
+                    }
                     className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] text-on-surface hover:border-primary cursor-pointer"
                   >
                     <Link2 className="w-3 h-3 text-primary" />
-                    <span>URL / Figma</span>
+                    <span>URL</span>
                   </button>
                   <span
-                    title="Tempel screenshot langsung dengan Ctrl+V"
+                    title={`Ctrl+V menempel gambar ke slot ${activePasteSlot === 'after' ? 'After (Hasil Kodingan)' : 'Before (Figma)'}`}
                     className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded border border-dashed border-outline text-[10px] text-on-surface-variant"
                   >
                     <ClipboardPaste className="w-3 h-3" />
-                    Ctrl+V
+                    Ctrl+V → {activePasteSlot === 'after' ? 'After' : 'Before'}
                   </span>
                 </div>
               </div>
@@ -1375,12 +1450,23 @@ export function PlanningPanel({
                   onSubmit={handleAddAssetUrl}
                   className="flex flex-wrap gap-1.5"
                 >
+                  <select
+                    aria-label="Slot gambar URL"
+                    value={showAssetUrlForm}
+                    onChange={(e) =>
+                      setShowAssetUrlForm(e.target.value as 'before' | 'after')
+                    }
+                    className="rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+                  >
+                    <option value="before">Before (Figma)</option>
+                    <option value="after">After (Hasil)</option>
+                  </select>
                   <input
                     type="text"
                     value={assetLabelDraft}
                     onChange={(e) => setAssetLabelDraft(e.target.value)}
                     placeholder="Label (opsional)"
-                    className="w-36 rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+                    className="w-32 rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
                   />
                   <input
                     type="url"
@@ -1388,7 +1474,7 @@ export function PlanningPanel({
                     onChange={(e) => setAssetUrlDraft(e.target.value)}
                     placeholder="https://... (gambar atau link Figma)"
                     required
-                    className="flex-1 min-w-[200px] rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
+                    className="flex-1 min-w-[180px] rounded bg-surface-container border border-outline px-2 py-1 text-[11px] text-on-surface"
                   />
                   <button
                     type="submit"
@@ -1494,55 +1580,267 @@ export function PlanningPanel({
                 </div>
               )}
 
-              {/* Image Canvas + Numbered Pins */}
+              {/* PostDove TestRail-style Before (Figma) / After (Hasil Kodingan) Comparison */}
               {currentAsset && (
                 <div className="flex flex-col gap-2">
-                  {assetImageSrc && currentAsset.sourceType !== 'figma' ? (
+                  {/* View mode switcher */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div
-                      onClick={handleImageClick}
-                      className={`relative rounded-md overflow-hidden border border-outline bg-surface select-none ${
-                        pinMode ? 'cursor-crosshair' : 'cursor-default'
+                      role="group"
+                      aria-label="Mode perbandingan Before dan After"
+                      className="inline-flex items-center rounded bg-surface-container border border-outline p-0.5"
+                    >
+                      {([
+                        ['split', 'Before / After'],
+                        ['slider', 'Slider'],
+                        ['before', 'Figma'],
+                        ['after', 'Hasil'],
+                      ] as const).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={compareMode === mode}
+                          onClick={() => setCompareMode(mode)}
+                          className={`px-2 py-0.5 rounded font-label text-[10.5px] cursor-pointer ${
+                            compareMode === mode
+                              ? 'bg-primary text-on-primary'
+                              : 'text-on-surface-variant hover:text-on-surface'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {assetImageSrc && afterImageSrc && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container border border-success/40 font-label text-[10px]">
+                        <Check className="w-3 h-3" />
+                        Before &amp; After siap dibanding 1:1
+                      </span>
+                    )}
+                  </div>
+
+                  {compareMode === 'slider' && assetImageSrc && afterImageSrc ? (
+                    <div className="flex flex-col gap-1.5">
+                      <div className="relative rounded-md overflow-hidden border border-outline bg-surface select-none">
+                        <img
+                          src={assetImageSrc}
+                          alt={`Before (Figma): ${currentAsset.label}`}
+                          className="w-full max-h-[420px] object-contain block mx-auto"
+                        />
+                        <div
+                          className="absolute inset-0 overflow-hidden pointer-events-none"
+                          style={{ clipPath: `inset(0 0 0 ${sliderPercent}%)` }}
+                        >
+                          <img
+                            src={afterImageSrc}
+                            alt={`After (Hasil Kodingan): ${currentAsset.label}`}
+                            className="w-full h-full object-contain block mx-auto"
+                          />
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          style={{ left: `${sliderPercent}%` }}
+                          className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-primary shadow-[0_0_8px_rgba(249,115,22,0.85)]"
+                        />
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-surface/85 border border-primary/60 font-code text-[9.5px] text-primary">
+                          BEFORE · Figma
+                        </span>
+                        <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-surface/85 border border-success/60 font-code text-[9.5px] text-on-success-container">
+                          AFTER · Hasil
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Geser pembanding Before dan After"
+                        min={0}
+                        max={100}
+                        value={sliderPercent}
+                        onChange={(e) => setSliderPercent(Number(e.target.value))}
+                        className="w-full accent-primary cursor-pointer"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={`grid gap-2 ${
+                        compareMode === 'split'
+                          ? 'grid-cols-1 lg:grid-cols-2'
+                          : 'grid-cols-1'
                       }`}
                     >
-                      <img
-                        src={assetImageSrc}
-                        alt={currentAsset.label}
-                        className="w-full max-h-[420px] object-contain block mx-auto"
-                      />
-                      {currentAsset.annotations.map((pin) => {
-                        const selected = selectedPinId === pin.id;
-                        return (
-                          <button
-                            key={pin.id}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedPinId(pin.id);
-                            }}
-                            style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
-                            title={`#${pin.number} ${pin.label}`}
-                            className={`absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center font-code text-[11px] font-bold border-2 shadow-lg cursor-pointer transition-transform ${
-                              selected
-                                ? 'bg-primary text-on-primary border-white scale-115 z-20'
-                                : 'bg-surface-container-highest text-on-surface border-primary z-10 hover:scale-110'
-                            }`}
-                          >
-                            {pin.number}
-                          </button>
-                        );
-                      })}
+                      {/* BEFORE (Desain Figma) */}
+                      {(compareMode === 'split' || compareMode === 'before' || compareMode === 'slider') && (
+                        <div
+                          onClick={() => setActivePasteSlot('before')}
+                          className={`rounded-md border p-2 flex flex-col gap-1.5 bg-surface-container ${
+                            activePasteSlot === 'before'
+                              ? 'border-primary/70'
+                              : 'border-outline'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1 font-code text-[10px] font-semibold text-primary uppercase">
+                              Before · Desain Figma
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActivePasteSlot('before');
+                                  fileInputRef.current?.click();
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline text-[10px] text-on-surface-variant hover:text-primary cursor-pointer"
+                              >
+                                {assetImageSrc ? 'Ganti' : 'Upload'}
+                              </button>
+                              {assetImageSrc && (
+                                <button
+                                  type="button"
+                                  title="Hapus gambar Before"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateAsset(currentScreen.id, currentAsset.id, (a) => ({
+                                      ...a,
+                                      dataUrl: null,
+                                      externalUrl: a.sourceType === 'figma' ? a.externalUrl : null,
+                                    }));
+                                  }}
+                                  className="p-0.5 text-on-surface-variant/60 hover:text-error cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {assetImageSrc ? (
+                            <div
+                              onClick={handleImageClick}
+                              className={`relative rounded overflow-hidden border border-outline bg-surface select-none ${
+                                pinMode ? 'cursor-crosshair' : 'cursor-default'
+                              }`}
+                            >
+                              <img
+                                src={assetImageSrc}
+                                alt={`Before Figma: ${currentAsset.label}`}
+                                className="w-full max-h-[340px] object-contain block mx-auto"
+                              />
+                              {currentAsset.annotations.map((pin) => {
+                                const selected = selectedPinId === pin.id;
+                                return (
+                                  <button
+                                    key={pin.id}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedPinId(pin.id);
+                                    }}
+                                    style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                                    title={`#${pin.number} ${pin.label}`}
+                                    className={`absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center font-code text-[11px] font-bold border-2 shadow-lg cursor-pointer transition-transform ${
+                                      selected
+                                        ? 'bg-primary text-on-primary border-white scale-115 z-20'
+                                        : 'bg-surface-container-highest text-on-surface border-primary z-10 hover:scale-110'
+                                    }`}
+                                  >
+                                    {pin.number}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : currentAsset.externalUrl ? (
+                            <a
+                              href={currentAsset.externalUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-2 px-3 py-4 rounded bg-surface border border-dashed border-primary/50 text-primary text-body-sm hover:border-primary"
+                            >
+                              <ExternalLink className="w-4 h-4 shrink-0" />
+                              <span className="truncate">{currentAsset.externalUrl}</span>
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="h-36 rounded border border-dashed border-outline bg-surface flex flex-col items-center justify-center gap-1 text-on-surface-variant hover:border-primary hover:text-primary cursor-pointer"
+                            >
+                              <ImageIcon className="w-5 h-5" />
+                              <span className="text-[11px]">Upload / Ctrl+V gambar Figma</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* AFTER (Hasil Kodingan) */}
+                      {(compareMode === 'split' || compareMode === 'after') && (
+                        <div
+                          onClick={() => setActivePasteSlot('after')}
+                          className={`rounded-md border p-2 flex flex-col gap-1.5 bg-surface-container ${
+                            activePasteSlot === 'after'
+                              ? 'border-success/70'
+                              : 'border-outline'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1 font-code text-[10px] font-semibold text-on-success-container uppercase">
+                              After · Hasil Kodingan
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActivePasteSlot('after');
+                                  afterFileInputRef.current?.click();
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline text-[10px] text-on-surface-variant hover:text-success cursor-pointer"
+                              >
+                                {afterImageSrc ? 'Ganti' : 'Upload'}
+                              </button>
+                              {afterImageSrc && (
+                                <button
+                                  type="button"
+                                  title="Hapus gambar After"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateAsset(currentScreen.id, currentAsset.id, (a) => ({
+                                      ...a,
+                                      afterDataUrl: null,
+                                      afterExternalUrl: null,
+                                      afterSourceType: null,
+                                    }));
+                                  }}
+                                  className="p-0.5 text-on-surface-variant/60 hover:text-error cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {afterImageSrc ? (
+                            <div className="relative rounded overflow-hidden border border-outline bg-surface">
+                              <img
+                                src={afterImageSrc}
+                                alt={`After Hasil Kodingan: ${currentAsset.label}`}
+                                className="w-full max-h-[340px] object-contain block mx-auto"
+                              />
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivePasteSlot('after');
+                                afterFileInputRef.current?.click();
+                              }}
+                              className="h-36 rounded border border-dashed border-outline bg-surface flex flex-col items-center justify-center gap-1 text-on-surface-variant hover:border-success hover:text-on-success-container cursor-pointer"
+                            >
+                              <Upload className="w-5 h-5" />
+                              <span className="text-[11px]">Upload / Ctrl+V screenshot hasil</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  ) : currentAsset.externalUrl ? (
-                    <a
-                      href={currentAsset.externalUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-2 px-3 py-2 rounded bg-surface-container border border-outline text-primary text-body-sm hover:border-primary"
-                    >
-                      <ExternalLink className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{currentAsset.externalUrl}</span>
-                    </a>
-                  ) : null}
+                  )}
 
                   {/* Active pin editor */}
                   {currentPin && (

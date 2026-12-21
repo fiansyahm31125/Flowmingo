@@ -65,9 +65,15 @@ export interface ScreenAsset {
   label: string;
   state: ScreenAssetState;
   viewport: ScreenViewport;
+  /** BEFORE image (Desain Figma) */
   sourceType: 'upload' | 'paste' | 'url' | 'figma';
   dataUrl?: string | null;
   externalUrl?: string | null;
+  /** AFTER image (Hasil Kodingan) */
+  afterSourceType?: 'upload' | 'paste' | 'url' | null;
+  afterDataUrl?: string | null;
+  afterExternalUrl?: string | null;
+  afterLabel?: string | null;
   isPrimary: boolean;
   order: number;
   annotations: ScreenAnnotation[];

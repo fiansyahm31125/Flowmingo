@@ -5,6 +5,7 @@ import {
   buildScreenTree,
   clampPercent,
   formatPlanningSpecMarkdown,
+  getAssetImageUrl,
   getPlanningEdges,
   isSafeAssetUrl,
   parseFigmaFrameUrl,
@@ -188,9 +189,19 @@ describe('planning helpers', () => {
 
     const md = formatPlanningSpecMarkdown(screen, [screen]);
     expect(md).toContain('# [PAGE] Users Page');
+    expect(md).toContain('Before (Figma):');
+    expect(md).toContain('After (Hasil Kodingan):');
     expect(md).toContain('Tombol Simpan');
     expect(md).toContain('POST /api/users');
     expect(md).toContain('Empty state tampil');
+
+    const beforeOnlyAsset = {
+      ...screen.assets[0],
+      afterDataUrl: 'data:image/webp;base64,BBBB',
+      afterSourceType: 'upload' as const,
+    };
+    expect(getAssetImageUrl(beforeOnlyAsset, 'before')).toBe('https://example.com/users.png');
+    expect(getAssetImageUrl(beforeOnlyAsset, 'after')).toBe('data:image/webp;base64,BBBB');
 
     const feat = buildFeatureFromScreen(screen, null);
     expect(feat.title).toBe('Users Page');
