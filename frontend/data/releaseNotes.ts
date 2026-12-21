@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.33',
+    title: 'Lebih Cepat dan Lebih Rapi',
+    date: '2026-12-22',
+    summary:
+      'Pindah tab dan mengetik lebih ringan pada workspace besar, serta tampilan Fitur, Graph, Wiki, dan Skills dirapikan.',
+    items: [
+      {
+        category: 'improved',
+        text: 'Tab Fitur, Wiki, dan Skills terbuka lebih cepat, dan mengetik instruksi skill tidak lagi tersendat saat daftar skill panjang.',
+      },
+      {
+        category: 'improved',
+        text: 'Header dan kartu progres Fitur lebih ringkas, label Graph tidak lagi bertumpuk, dan tombol aksi folder muncul saat disorot.',
+      },
+      {
+        category: 'improved',
+        text: 'Pencarian skill dan catatan menampilkan pesan saat tidak ada yang cocok.',
+      },
+      {
+        category: 'fixed',
+        text: 'Scrollbar ganda di tepi kanan jendela dan judul Skill Hub yang terpotong.',
+      },
+    ],
+  },
+  {
     version: '0.1.32',
     title: 'Perbandingan Visual Before (Figma) & After (Hasil Kodingan) ala TestRail PostDove',
     date: '2026-12-21',

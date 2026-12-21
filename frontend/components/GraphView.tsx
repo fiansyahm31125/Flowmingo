@@ -114,6 +114,15 @@ function getNodeColor(
   return { fill: '#1E273E', stroke: '#64748B', text: '#CBD5E1' };
 }
 
+function nodeRadius(node: GraphNode): number {
+  if (node.kind === 'module') return 14;
+  if (node.kind === 'skill') return 11;
+  return 7.5 + Math.min(9, node.degree * 1.35);
+}
+
+const shortenLabel = (label: string) => (label.length > 22 ? `${label.slice(0, 20)}…` : label);
+const labelPillWidth = (label: string) => Math.max(46, shortenLabel(label).length * 6.3 + 12);
+
 export function GraphView({
   features,
   wikis,
@@ -332,6 +341,31 @@ export function GraphView({
     [positionedNodes, visibleNodeSet],
   );
 
+  // Labels stop growing past 100% zoom, so zooming in makes room for more of them.
+  const labelScale = 1 / Math.max(1, zoom);
+  const freeLabels = useMemo(() => {
+    const shown = new Set<string>();
+    if (!showLabels || zoom < textFadeThreshold) return shown;
+    const boxes: { l: number; r: number; t: number; b: number }[] = [];
+    // Best-connected nodes claim their label space first.
+    for (const n of [...renderedNodes].sort((a, b) => b.degree - a.degree)) {
+      const half = (labelPillWidth(n.label) / 2) * labelScale;
+      const top = n.y + nodeRadius(n) * nodeScale + 4 * labelScale;
+      const box = { l: n.x - half, r: n.x + half, t: top, b: top + 15 * labelScale };
+      if (boxes.some((o) => box.l < o.r && box.r > o.l && box.t < o.b && box.b > o.t)) continue;
+      // Node circles are drawn over earlier labels, so a covered label is unreadable too.
+      const covered = renderedNodes.some((o) => {
+        if (o === n) return false;
+        const r = nodeRadius(o) * nodeScale;
+        return box.l < o.x + r && box.r > o.x - r && box.t < o.y + r && box.b > o.y - r;
+      });
+      if (covered) continue;
+      boxes.push(box);
+      shown.add(n.id);
+    }
+    return shown;
+  }, [renderedNodes, showLabels, zoom, textFadeThreshold, labelScale, nodeScale]);
+
   const renderedEdges = useMemo(
     () =>
       graph.edges.filter(
@@ -503,25 +537,18 @@ export function GraphView({
               {/* Nodes (Obsidian Visual Map style) */}
               {renderedNodes.map((node) => {
                 const colors = getNodeColor(node, groups);
-                const baseR =
-                  node.kind === 'module'
-                    ? 14
-                    : node.kind === 'skill'
-                      ? 11
-                      : 7.5 + Math.min(9, node.degree * 1.35);
-                const radius = baseR * nodeScale;
+                const radius = nodeRadius(node) * nodeScale;
                 const isSelected = focusedNodeId === node.id;
                 const isHovered = hoveredId === node.id;
                 const matchesSearch = !needle || node.label.toLowerCase().includes(needle);
                 const isLit =
                   (!activeHighlightId || connectedToActive.has(node.id)) && matchesSearch;
-                const shortLabel =
-                  node.label.length > 22 ? `${node.label.slice(0, 20)}…` : node.label;
-                const pillWidth = Math.max(46, shortLabel.length * 6.3 + 12);
+                const shortLabel = shortenLabel(node.label);
+                const pillWidth = labelPillWidth(node.label);
                 const labelVisible =
                   isSelected ||
                   isHovered ||
-                  (showLabels && zoom >= textFadeThreshold);
+                  freeLabels.has(node.id);
 
                 return (
                   <g
@@ -604,7 +631,9 @@ export function GraphView({
                       </text>
                     )}
                     {labelVisible && (
-                      <g transform={`translate(0, ${radius + 14})`} style={{ pointerEvents: 'none' }}>
+                      <g
+                        transform={`translate(0, ${radius + 14 * labelScale}) scale(${labelScale})`}
+                        style={{ pointerEvents: 'none' }}>
                         <rect
                           x={-pillWidth / 2}
                           y={-10}

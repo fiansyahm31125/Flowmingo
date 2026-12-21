@@ -140,6 +140,8 @@
   }
 
   .flow-scroll {
+    /* Contain absolutely positioned children (sr-only labels); otherwise they stretch the page itself. */
+    position: relative;
     --scrollbar-thumb: #525B7A;
     --scrollbar-track: #10172A;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
@@ -178,6 +180,25 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+/* Long lists: the browser skips style, layout and paint for rows outside the viewport. */
+.offscreen-skip {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+/* Folder row actions stay out of the way until the row is hovered or focused. */
+@media (hover: hover) {
+  .row-actions {
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+
+  .group:hover > .row-actions,
+  .row-actions:focus-within {
+    opacity: 1;
   }
 }
 

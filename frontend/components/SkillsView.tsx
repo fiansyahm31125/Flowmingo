@@ -1,13 +1,13 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CsvInput } from './CsvInput';
+import { TreeItemRow, useStableCallback } from './TreeItemRow';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   CopyPlus,
-  Cpu,
   FileText,
   Folder,
   FolderOpen,
@@ -21,7 +21,6 @@ import {
   Sparkles,
   MoreHorizontal,
   Trash2,
-  User,
   X,
 } from 'lucide-react';
 import type { FlowmingoWorkspaceState, SkillItem } from '../types/flowmingo';
@@ -177,6 +176,43 @@ export function SkillsView({
   const groupOptions = useMemo(
     () => [NO_FOLDER, ...allGroups.filter((g) => g !== NO_FOLDER)],
     [allGroups],
+  );
+
+  const groupCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sk of skills) {
+      const cat = normalizeFolderPath(sk.category) || NO_FOLDER;
+      // A skill counts for its own folder and every ancestor.
+      for (let end = cat.length; end > 0; end = cat.lastIndexOf('/', end - 1)) {
+        const path = cat.slice(0, end);
+        counts.set(path, (counts.get(path) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [skills]);
+
+  const handleSelectSkill = useStableCallback((id: string) => {
+    setSelectedId(id);
+    setExportNote('');
+  });
+  const handleSkillGesture = useStableCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, id: string, label: string) => {
+      if (!onMoveSkill || !e.isPrimary || e.button !== 0) return;
+      const bounds = e.currentTarget.getBoundingClientRect();
+      gestureRef.current = {
+        item: { kind: 'skill', id, label },
+        pointer: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        offsetX: e.clientX - bounds.left,
+        offsetY: e.clientY - bounds.top,
+        width: bounds.width,
+        active: false,
+        frame: 0,
+      };
+    },
   );
 
   function expandCategoryAncestors(category?: string | null) {
@@ -531,10 +567,10 @@ export function SkillsView({
                 setShowNewGroup((v) => !v);
               }}
               title="Buat kelompok/folder skill baru (bisa bertingkat, mis. UI/Design)"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] font-label text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
+              aria-label="Buat folder skill baru"
+              className="inline-flex items-center justify-center w-7 h-7 rounded bg-surface-container-high border border-outline text-[11px] font-label text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
             >
-              <FolderPlus className="w-3 h-3" aria-hidden="true" />
-              <span>Grup</span>
+              <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -546,7 +582,7 @@ export function SkillsView({
                 )
               }
               title="Salin generator AGENTS.md proyek"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container-high border border-outline text-[11px] font-code text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 h-7 rounded bg-surface-container-high border border-outline text-[11px] font-code text-on-surface-variant hover:text-primary hover:border-primary/60 cursor-pointer"
             >
               {copiedKey === 'agents-md' ? (
                 <Check className="w-3 h-3 text-success" aria-hidden="true" />
@@ -623,10 +659,7 @@ export function SkillsView({
           >
             <option value="semua">Semua Grup ({skills.length})</option>
             {groupOptions.map((grp) => {
-              const count = skills.filter((s) => {
-                const cat = normalizeFolderPath(s.category) || 'Umum';
-                return cat === grp || cat.startsWith(`${grp}/`);
-              }).length;
+              const count = groupCounts.get(grp) ?? 0;
               return (
                 <option key={grp} value={grp}>
                   {groupLabel(grp)} ({count})
@@ -712,81 +745,28 @@ export function SkillsView({
         >
           {(() => {
             const renderSkillItem = (sk: SkillItem, folderName: string) => {
-                            const active = sk.id === currentId;
-                            const skillPos =
-                              dropTarget?.kind === 'skill' && dropTarget.id === sk.id
-                                ? dropTarget.position
-                                : undefined;
-                            const isDraggingSkill =
-                              draggingItem?.kind === 'skill' && draggingItem.id === sk.id;
-                            return (
-                              <div
-                                key={sk.id}
-                                data-skill-item-drop={sk.id}
-                                data-skill-item-folder={folderName}
-                                onPointerDown={(e) => {
-                                  if (!onMoveSkill || !e.isPrimary || e.button !== 0) return;
-                                  const bounds = e.currentTarget.getBoundingClientRect();
-                                  gestureRef.current = {
-                                    item: { kind: 'skill', id: sk.id, label: sk.name },
-                                    pointer: e.pointerId,
-                                    x: e.clientX,
-                                    y: e.clientY,
-                                    startX: e.clientX,
-                                    startY: e.clientY,
-                                    offsetX: e.clientX - bounds.left,
-                                    offsetY: e.clientY - bounds.top,
-                                    width: bounds.width,
-                                    active: false,
-                                    frame: 0,
-                                  };
-                                }}
-                                className={`relative ${isDraggingSkill ? 'opacity-40' : ''}`}
-                              >
-                                {(skillPos === 'before' || skillPos === 'after') && (
-                                  <span
-                                    aria-hidden="true"
-                                    className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
-                                      skillPos === 'before' ? 'top-0' : 'bottom-0'
-                                    }`}
-                                  />
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedId(sk.id);
-                                    setExportNote('');
-                                  }}
-                                  className={`w-full text-left rounded-md px-2 py-1.5 border transition-colors cursor-grab active:cursor-grabbing touch-none group ${
-                                    active
-                                      ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                                      : 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <span className="flex items-center gap-1 min-w-0">
-                                      <GripVertical
-                                        className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
-                                        aria-hidden="true"
-                                      />
-                                      <span className="font-code text-label-sm truncate">
-                                        {sk.name}
-                                      </span>
-                                    </span>
-                                    {sk.source === 'mcp' ? (
-                                      <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
-                                    ) : (
-                                      <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
-                                    )}
-                                  </div>
-                                  {sk.linkedModules.length > 0 && (
-                                    <p className="font-body text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
-                                      Modul: {sk.linkedModules.join(', ')}
-                                    </p>
-                                  )}
-                                </button>
-                              </div>
-                            );
+              const pos =
+                dropTarget?.kind === 'skill' && dropTarget.id === sk.id
+                  ? dropTarget.position
+                  : undefined;
+              return (
+                <TreeItemRow
+                  key={sk.id}
+                  kind="skill"
+                  id={sk.id}
+                  folder={folderName}
+                  label={sk.name}
+                  subtitle={
+                    sk.linkedModules.length > 0 ? `Modul: ${sk.linkedModules.join(', ')}` : undefined
+                  }
+                  fromMcp={sk.source === 'mcp'}
+                  active={sk.id === currentId}
+                  dragging={draggingItem?.kind === 'skill' && draggingItem.id === sk.id}
+                  dropPosition={pos}
+                  onSelect={handleSelectSkill}
+                  onGestureStart={handleSkillGesture}
+                />
+              );
             };
 
             const renderFolderNode = (node: FolderTreeNode<SkillItem>) => {
@@ -943,6 +923,7 @@ export function SkillsView({
                             ({node.totalCount})
                           </span>
                         </button>
+                        <span className="row-actions flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           title={`Tambah skill di ${groupName}`}
@@ -1003,6 +984,7 @@ export function SkillsView({
                             <Trash2 className="w-3 h-3" />
                           </button>
                         )}
+                        </span>
                       </>
                     )}
                   </div>
@@ -1031,6 +1013,13 @@ export function SkillsView({
                   .filter((n) => n.path !== NO_FOLDER)
                   .map((rootNode) => renderFolderNode(rootNode))}
                 {noFolderNode?.children.map((child) => renderFolderNode(child))}
+                {filtered.length === 0 && (
+                  <p className="px-3 py-6 text-center font-body text-body-sm text-on-surface-variant">
+                    {search.trim()
+                      ? `Tidak ada skill yang cocok dengan "${search.trim()}".`
+                      : 'Belum ada skill di grup ini.'}
+                  </p>
+                )}
                 {noFolderNode && noFolderNode.directItems.length > 0 && (
                   <div className="flex flex-col gap-0.5 mt-0.5">
                     {noFolderNode.directItems.map((sk) => renderSkillItem(sk, NO_FOLDER))}
@@ -1361,7 +1350,7 @@ export function SkillsView({
                     htmlFor="skill-instructions-input"
                     className="font-label text-label-sm text-on-surface-variant"
                   >
-                    Instruksi SOP &amp; Guardrails (`SKILL.md` Body — otomatis dibaca AI via MCP `get_skill`)
+                    Instruksi SOP &amp; Guardrails (isi SKILL.md, dibaca AI lewat MCP)
                   </label>
                   <textarea
                     id="skill-instructions-input"

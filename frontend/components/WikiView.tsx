@@ -1,6 +1,7 @@
 import { Fragment, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CsvInput } from './CsvInput';
+import { TreeItemRow, useStableCallback } from './TreeItemRow';
 import {
   ArrowLeft,
   ArrowRight,
@@ -434,6 +435,30 @@ export function WikiView({
       }
     }
   }
+
+  const handleSelectNote = useStableCallback((slug: string) => {
+    setCreatedBanner(null);
+    navigateToSlug(slug);
+  });
+  const handleNoteGesture = useStableCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, slug: string, label: string) => {
+      if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
+      const bounds = e.currentTarget.getBoundingClientRect();
+      gestureRef.current = {
+        item: { kind: 'wiki', slug, label },
+        pointer: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        offsetX: e.clientX - bounds.left,
+        offsetY: e.clientY - bounds.top,
+        width: bounds.width,
+        active: false,
+        frame: 0,
+      };
+    },
+  );
 
   const allFolders = useMemo(
     () =>
@@ -902,88 +927,29 @@ export function WikiView({
           {/* Nested Obsidian Folder Tree with PostDove-grade Pointer Drag & Drop */}
           {(() => {
             const renderNoteRow = (page: WikiPage, folderPath: string, rootStyle: boolean) => {
-              const isSelected = page.slug === currentSlug;
-              const notePos =
+              const pos =
                 dropTarget?.kind === 'wiki' && dropTarget.slug === page.slug
                   ? dropTarget.position
                   : undefined;
-              const isDraggingNote =
-                draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug;
               return (
-                <div
+                <TreeItemRow
                   key={page.slug}
-                  data-wiki-note-drop={page.slug}
-                  data-wiki-note-folder={folderPath}
-                  onPointerDown={(e) => {
-                    if (!onMoveWiki || !e.isPrimary || e.button !== 0) return;
-                    const bounds = e.currentTarget.getBoundingClientRect();
-                    gestureRef.current = {
-                      item: { kind: 'wiki', slug: page.slug, label: page.title },
-                      pointer: e.pointerId,
-                      x: e.clientX,
-                      y: e.clientY,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      offsetX: e.clientX - bounds.left,
-                      offsetY: e.clientY - bounds.top,
-                      width: bounds.width,
-                      active: false,
-                      frame: 0,
-                    };
-                  }}
-                  className={`relative ${isDraggingNote ? 'opacity-40' : ''}`}
-                >
-                  {(notePos === 'before' || notePos === 'after') && (
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute left-1 right-1 h-0.5 bg-primary rounded-full z-10 ${
-                        notePos === 'before' ? 'top-0' : 'bottom-0'
-                      }`}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatedBanner(null);
-                      navigateToSlug(page.slug);
-                    }}
-                    className={`w-full text-left rounded-md ${
-                      rootStyle ? 'px-2.5 py-2' : 'px-2 py-1.5'
-                    } border transition-colors cursor-grab active:cursor-grabbing touch-none group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                      isSelected
-                        ? 'bg-surface-container-high border-primary/70 text-on-surface'
-                        : rootStyle
-                          ? 'bg-surface-container-low/60 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                          : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="flex items-center gap-1 min-w-0">
-                        <GripVertical
-                          className="w-3 h-3 text-on-surface-variant/40 group-hover:text-on-surface-variant shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span
-                          className={`font-title truncate ${
-                            rootStyle ? 'text-title-sm' : 'text-[12.5px]'
-                          }`}
-                        >
-                          {page.title}
-                        </span>
-                      </span>
-                      {page.source === 'mcp' ? (
-                        <Cpu className="w-3 h-3 text-primary shrink-0" aria-hidden="true" />
-                      ) : (
-                        <User className="w-3 h-3 text-on-surface-variant shrink-0" aria-hidden="true" />
-                      )}
-                    </div>
-                    {rootStyle && page.tags.length > 0 && (
-                      <p className="font-code text-[11px] text-on-surface-variant truncate mt-0.5 pl-4">
-                        {page.tags.map((t) => `#${t}`).join(' ')}
-                      </p>
-                    )}
-                  </button>
-                </div>
+                  kind="wiki"
+                  id={page.slug}
+                  folder={folderPath}
+                  label={page.title}
+                  subtitle={
+                    rootStyle && page.tags.length > 0
+                      ? page.tags.map((t) => `#${t}`).join(' ')
+                      : undefined
+                  }
+                  fromMcp={page.source === 'mcp'}
+                  active={page.slug === currentSlug}
+                  dragging={draggingItem?.kind === 'wiki' && draggingItem.slug === page.slug}
+                  dropPosition={pos}
+                  onSelect={handleSelectNote}
+                  onGestureStart={handleNoteGesture}
+                />
               );
             };
 
@@ -1113,9 +1079,11 @@ export function WikiView({
                         <span className="font-code text-[10px] text-on-surface-variant">
                           {node.totalCount}
                         </span>
+                        <span className="row-actions flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           title={`Tambah catatan di ${folder}`}
+                          aria-label={`Tambah catatan di ${folder}`}
                           onClick={() => {
                             setTargetFolder(folder);
                             expandFolderAncestors(folder);
@@ -1178,6 +1146,7 @@ export function WikiView({
                             <Trash2 className="w-3 h-3" />
                           </button>
                         )}
+                        </span>
                       </>
                     )}
                   </div>
@@ -1203,6 +1172,11 @@ export function WikiView({
               <>
                 {folderTree.map((rootNode) => renderFolderNode(rootNode))}
                 {rootPages.map((page) => renderNoteRow(page, '', true))}
+                {filteredPages.length === 0 && searchQuery.trim() && (
+                  <p className="px-3 py-6 text-center font-body text-body-sm text-on-surface-variant">
+                    Tidak ada catatan yang cocok dengan &quot;{searchQuery.trim()}&quot;.
+                  </p>
+                )}
               </>
             );
           })()}

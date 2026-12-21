@@ -4,13 +4,15 @@ import { AlertTriangle, KeyRound, RefreshCw, UploadCloud, X } from 'lucide-react
 import { AppearanceModal } from './components/AppearanceModal';
 import { CommandPalette } from './components/CommandPalette';
 import { FeaturesView } from './components/FeaturesView';
-// Secondary tabs load on first open, keeping startup parse small.
-const GraphView = lazy(() => import('./components/GraphView').then((m) => ({ default: m.GraphView })));
-const WikiView = lazy(() => import('./components/WikiView').then((m) => ({ default: m.WikiView })));
-const SkillsView = lazy(() => import('./components/SkillsView').then((m) => ({ default: m.SkillsView })));
-const McpConnectView = lazy(() =>
-  import('./components/McpConnectView').then((m) => ({ default: m.McpConnectView })),
-);
+// Secondary tabs load on demand, keeping startup parse small.
+const loadGraph = () => import('./components/GraphView');
+const loadWiki = () => import('./components/WikiView');
+const loadSkills = () => import('./components/SkillsView');
+const loadMcp = () => import('./components/McpConnectView');
+const GraphView = lazy(() => loadGraph().then((m) => ({ default: m.GraphView })));
+const WikiView = lazy(() => loadWiki().then((m) => ({ default: m.WikiView })));
+const SkillsView = lazy(() => loadSkills().then((m) => ({ default: m.SkillsView })));
+const McpConnectView = lazy(() => loadMcp().then((m) => ({ default: m.McpConnectView })));
 import { FlamingoLogo } from './components/FlamingoLogo';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { TopBar } from './components/TopBar';
@@ -98,6 +100,13 @@ export default function App({
     () => initialWorkspace ?? createInitialState(),
   );
   const [hydrated, setHydrated] = useState(Boolean(initialWorkspace));
+  // Fetch the tab chunks once startup has settled, so the first switch shows content right away.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      for (const load of [loadGraph, loadWiki, loadSkills, loadMcp]) void load().catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [authMode, setAuthMode] = useState<AuthMode>(initialAuthMode);
   const [driveSession, setDriveSession] = useState<string | undefined>(
     initialDriveSession,
@@ -1655,7 +1664,14 @@ export default function App({
           />
         )}
 
-        <Suspense fallback={<div className="p-gutter-lg font-body text-body-sm text-on-surface-variant">Memuat…</div>}>
+        <Suspense
+          fallback={
+            <div role="status" aria-label="Memuat tampilan" className="flex-1 flex gap-gutter-md">
+              <div className="hidden md:block w-[300px] rounded-lg bg-surface-container border border-outline" />
+              <div className="flex-1 rounded-lg bg-surface-container border border-outline" />
+            </div>
+          }
+        >
         {activeTab === 'graph' && (
           <GraphView
             features={state.features}
