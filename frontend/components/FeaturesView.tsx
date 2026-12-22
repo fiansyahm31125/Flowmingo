@@ -747,7 +747,7 @@ export function FeaturesView({
         {/* Tree list */}
         <section
           aria-label="Pohon fitur"
-          className="rounded-lg border border-outline bg-surface-container-low overflow-hidden"
+          className="shrink-0 rounded-lg border border-outline bg-surface-container-low overflow-hidden"
         >
           <div className="hidden md:grid grid-cols-[minmax(0,1fr)_120px_110px_80px] gap-3 px-4 py-2.5 border-b border-outline font-label text-[11px] uppercase tracking-wider text-on-surface-variant">
             <span>Nama fitur</span>

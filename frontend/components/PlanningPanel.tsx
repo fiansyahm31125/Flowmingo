@@ -22,6 +22,7 @@ import {
   MapPin,
   Maximize2,
   Minus,
+  Play,
   Plus,
   Search,
   Sparkles,
@@ -75,6 +76,10 @@ import {
   type ScreenTreeNode,
 } from '../utils/planning';
 import { BeforeAfterComparisonModal } from './BeforeAfterComparisonModal';
+import {
+  PrototypePlayerModal,
+  type PrototypeSourceMode,
+} from './PrototypePlayerModal';
 import { SplitHandle, usePersistedSplitSizes } from './SplitHandle';
 
 const PLANNING_SIDEBAR_WIDTH_KEY = 'flowmingo.planning.sidebarWidth.v1';
@@ -172,6 +177,9 @@ export function PlanningPanel({
   const [showAssetUrlForm, setShowAssetUrlForm] = useState<'before' | 'after' | null>(null);
   const [compareMode, setCompareMode] = useState<'split' | 'slider' | 'before' | 'after'>('split');
   const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [prototypeSourceMode, setPrototypeSourceMode] =
+    useState<PrototypeSourceMode>('figma');
+  const [prototypeOpen, setPrototypeOpen] = useState(false);
   const [sliderPercent, setSliderPercent] = useState(50);
   const [activePasteSlot, setActivePasteSlot] = useState<'before' | 'after'>('before');
   const [assetUrlDraft, setAssetUrlDraft] = useState('');
@@ -1007,12 +1015,41 @@ export function PlanningPanel({
         ) : (
           <div className="flex flex-col flex-1 min-h-0 gap-1.5">
             {/* Flow Board toolbar */}
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded-md bg-surface-container-low border border-outline text-[10.5px] text-on-surface-variant">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#38BDF8]" />
-                  <span>Tarik titik kanan kartu untuk menyambung alur</span>
-                </span>
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-surface-container-low border border-outline text-[10.5px] text-on-surface-variant">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div className="inline-flex items-center rounded bg-surface-container border border-outline p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPrototypeSourceMode('figma')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-label cursor-pointer transition-colors ${
+                      prototypeSourceMode === 'figma'
+                        ? 'bg-[#38BDF8] text-slate-950'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Prototype Figma
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrototypeSourceMode('implementation')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-label cursor-pointer transition-colors ${
+                      prototypeSourceMode === 'implementation'
+                        ? 'bg-success text-slate-950'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Prototype Implementasi
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={filteredScreens.length === 0}
+                  onClick={() => setPrototypeOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary text-on-primary font-label text-[10.5px] hover:bg-burnt-orange-glow cursor-pointer disabled:opacity-45"
+                >
+                  <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+                  <span>Play</span>
+                </button>
                 <span className="font-code text-on-surface">
                   {boardEdges.length} koneksi
                 </span>
@@ -1245,11 +1282,10 @@ export function PlanningPanel({
                   {filteredScreens.map((s) => {
                     const primary = getPrimaryAsset(s);
                     const thumb = primary
-                      ? primary.dataUrl && isSafeAssetUrl(primary.dataUrl)
-                        ? primary.dataUrl
-                        : primary.externalUrl && isSafeAssetUrl(primary.externalUrl)
-                          ? primary.externalUrl
-                          : null
+                      ? getAssetImageUrl(
+                          primary,
+                          prototypeSourceMode === 'figma' ? 'before' : 'after',
+                        )
                       : null;
                     const active = currentScreen?.id === s.id;
                     const isDropTarget = hoverTargetId === s.id;
@@ -2542,6 +2578,18 @@ export function PlanningPanel({
             }))
           }
           onClose={() => setCompareModalOpen(false)}
+        />
+      )}
+      {prototypeOpen && screens.length > 0 && (
+        <PrototypePlayerModal
+          screens={screens}
+          initialScreenId={currentScreen?.id ?? screens[0].id}
+          sourceMode={prototypeSourceMode}
+          onChangeSourceMode={setPrototypeSourceMode}
+          onUpdateScreenHotspots={(screenId, nextHotspots) =>
+            updateScreen(screenId, { hotspots: nextHotspots })
+          }
+          onClose={() => setPrototypeOpen(false)}
         />
       )}
     </div>

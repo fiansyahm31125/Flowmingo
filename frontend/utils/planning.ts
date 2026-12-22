@@ -73,6 +73,10 @@ export function createFlowLinkId(): string {
   return `flw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export function createHotspotId(): string {
+  return `hst_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function isSafeAssetUrl(raw?: string | null): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
@@ -286,6 +290,7 @@ export function removeScreenCascade(
       ...s,
       parentScreenId: s.parentScreenId === screenId ? null : s.parentScreenId,
       flowLinks: (s.flowLinks ?? []).filter((l) => l.targetScreenId !== screenId),
+      hotspots: (s.hotspots ?? []).filter((h) => h.targetScreenId !== screenId),
       assets: s.assets.map((asset) => ({
         ...asset,
         annotations: asset.annotations.map((ann) =>

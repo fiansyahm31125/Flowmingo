@@ -93,6 +93,16 @@ export interface ScreenFlowLink {
   label?: string | null;
 }
 
+export interface ScreenHotspot {
+  id: string;
+  x: number; // percent 0..100
+  y: number; // percent 0..100
+  width: number; // percent 1..100
+  height: number; // percent 1..100
+  targetScreenId: string;
+  label?: string | null;
+}
+
 export interface ScreenItem {
   id: string;
   projectId?: string | null;
@@ -102,6 +112,7 @@ export interface ScreenItem {
   slug: string;
   parentScreenId?: string | null;
   flowLinks?: ScreenFlowLink[];
+  hotspots?: ScreenHotspot[];
   route?: string | null;
   triggerLabel?: string | null;
   summary: string;

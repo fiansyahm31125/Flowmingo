@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -31,6 +31,72 @@ interface BeforeAfterComparisonModalProps {
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 300;
 const ZOOM_STEP = 25;
+
+export function ZoomPanContainer({
+  zoom,
+  className = '',
+  children,
+}: {
+  zoom: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const panState = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+
+  const canPan = zoom > 100;
+
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!canPan || !e.isPrimary || e.button !== 0 || !ref.current) return;
+    panState.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: ref.current.scrollLeft,
+      scrollTop: ref.current.scrollTop,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  }
+
+  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    const p = panState.current;
+    if (!p || p.pointerId !== e.pointerId || !ref.current) return;
+    ref.current.scrollLeft = p.scrollLeft - (e.clientX - p.startX);
+    ref.current.scrollTop = p.scrollTop - (e.clientY - p.startY);
+  }
+
+  function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (panState.current?.pointerId !== e.pointerId) return;
+    panState.current = null;
+    setDragging(false);
+  }
+
+  return (
+    <div
+      ref={ref}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        panState.current = null;
+        setDragging(false);
+      }}
+      className={`${className} ${
+        canPan ? (dragging ? 'cursor-grabbing select-none' : 'cursor-grab select-none') : ''
+      }`}
+    >
+      {children}
+    </div>
+  );
+}
 
 export function BeforeAfterComparisonModal({
   screen,
@@ -328,7 +394,10 @@ export function BeforeAfterComparisonModal({
                 </button>
               </div>
             </div>
-            <div className="flow-scroll h-[360px] sm:h-[440px] rounded-lg border border-outline bg-surface overflow-auto p-2">
+            <ZoomPanContainer
+              zoom={beforeZoom}
+              className="flow-scroll h-[360px] sm:h-[440px] rounded-lg border border-outline bg-surface overflow-auto p-2"
+            >
               {beforeSrc ? (
                 <div
                   style={{ width: `${beforeZoom}%` }}
@@ -337,7 +406,8 @@ export function BeforeAfterComparisonModal({
                   <img
                     src={beforeSrc}
                     alt={`Before Figma: ${beforeLabel}`}
-                    className="w-full h-auto block rounded"
+                    draggable={false}
+                    className="w-full h-auto block rounded pointer-events-none select-none"
                   />
                 </div>
               ) : (
@@ -346,7 +416,7 @@ export function BeforeAfterComparisonModal({
                   <span className="text-body-sm">Belum ada gambar Before (Figma)</span>
                 </div>
               )}
-            </div>
+            </ZoomPanContainer>
             <input
               type="text"
               aria-label="Keterangan gambar Before"
@@ -396,7 +466,10 @@ export function BeforeAfterComparisonModal({
                 </button>
               </div>
             </div>
-            <div className="flow-scroll h-[360px] sm:h-[440px] rounded-lg border border-outline bg-surface overflow-auto p-2">
+            <ZoomPanContainer
+              zoom={afterZoom}
+              className="flow-scroll h-[360px] sm:h-[440px] rounded-lg border border-outline bg-surface overflow-auto p-2"
+            >
               {afterSrc ? (
                 <div
                   style={{ width: `${afterZoom}%` }}
@@ -405,7 +478,8 @@ export function BeforeAfterComparisonModal({
                   <img
                     src={afterSrc}
                     alt={`After Hasil Kodingan: ${afterLabel}`}
-                    className="w-full h-auto block rounded"
+                    draggable={false}
+                    className="w-full h-auto block rounded pointer-events-none select-none"
                   />
                 </div>
               ) : (
@@ -414,7 +488,7 @@ export function BeforeAfterComparisonModal({
                   <span className="text-body-sm">Belum ada gambar After (Hasil Kodingan)</span>
                 </div>
               )}
-            </div>
+            </ZoomPanContainer>
             <input
               type="text"
               aria-label="Keterangan gambar After"

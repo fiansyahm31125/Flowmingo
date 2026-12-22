@@ -22,6 +22,35 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.35',
+    title: 'Mode Prototype Interaktif ala Figma, Hand-Pan Zoom & Fix Scroll Pohon Fitur',
+    date: '2026-12-22',
+    summary:
+      'Menambahkan mode Prototype Player interaktif seperti Figma di Flow Board (dengan pilihan Prototype Figma / Prototype Implementasi dan titik hotspot bebas), kursor tangan (hand-pan) saat gambar di-zoom pada popup Before vs After, serta perbaikan scroll baris bawah di Tab Fitur.',
+    items: [
+      {
+        category: 'new',
+        text: 'Mode Prototype Player di Flow Board: tombol Play untuk menjalankan alur klik layar sungguhan dengan riwayat navigasi (Back / Forward / Restart), flash hotspot biru saat klik area kosong, serta quick-jump dari koneksi Flow Board.',
+      },
+      {
+        category: 'new',
+        text: 'Pilihan sumber Prototype Figma vs Prototype Implementasi: mengganti pilihan langsung menukar gambar kartu Flow Board maupun layar di dalam Prototype Player.',
+      },
+      {
+        category: 'new',
+        text: 'Hotspot bebas ala Figma: aktifkan Atur Hotspot untuk klik/tarik kotak area klik di mana saja pada gambar lalu hubungkan ke screen tujuan.',
+      },
+      {
+        category: 'improved',
+        text: 'Kursor tangan (grab/grabbing) saat gambar di-zoom >100% pada popup Before vs After Comparison maupun Prototype Player agar mudah digeser-geser.',
+      },
+      {
+        category: 'fixed',
+        text: 'Baris bawah tabel Pohon Fitur (Tab Fitur) kini tidak lagi terpotong sehingga seluruh fitur dapat di-scroll dengan normal.',
+      },
+    ],
+  },
+  {
     version: '0.1.34',
     title: 'Flow Board Ala Figma (Sambung Kartu & Akses Figma) + Popup Before/After & MCP',
     date: '2026-12-22',
