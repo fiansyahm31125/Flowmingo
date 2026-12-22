@@ -7,6 +7,7 @@ import type {
   ScreenStatus,
   ScreenType,
 } from '../types/flowmingo';
+import { normalizeFolderPath, remapNestedPath } from './folders';
 import { slugify } from './graph';
 
 export const SCREEN_TYPES: ScreenType[] = [
@@ -278,6 +279,250 @@ export function buildScreenTree(screens: ScreenItem[]): ScreenTreeNode[] {
   };
 
   return roots.map((r) => buildNode(r, 0));
+}
+
+export function moveScreenWithDisconnect(
+  screens: ScreenItem[],
+  screenId: string,
+  targetModule: string,
+  nextParentScreenId?: string | null,
+): { screens: ScreenItem[]; disconnectedCount: number } {
+  const moving = screens.find((s) => s.id === screenId);
+  if (!moving) return { screens, disconnectedCount: 0 };
+
+  const oldFolder = normalizeFolderPath(moving.module) || 'Umum';
+  const newFolder = normalizeFolderPath(targetModule) || 'Umum';
+  const folderChanged = oldFolder !== newFolder;
+
+  // Build map of screenId -> normalized module after this move
+  const folderById = new Map<string, string>();
+  for (const s of screens) {
+    folderById.set(
+      s.id,
+      s.id === screenId ? newFolder : normalizeFolderPath(s.module) || 'Umum',
+    );
+  }
+
+  let disconnectedCount = 0;
+  const now = new Date().toISOString();
+
+  const updated = screens.map((s) => {
+    if (s.id === screenId) {
+      let parentId =
+        nextParentScreenId !== undefined ? nextParentScreenId : s.parentScreenId ?? null;
+      if (parentId === s.id) parentId = null;
+      if (folderChanged && parentId && folderById.get(parentId) !== newFolder) {
+        parentId = null;
+        disconnectedCount += 1;
+      }
+
+      const flowLinks = folderChanged
+        ? (s.flowLinks ?? []).filter((l) => {
+            const keep = folderById.get(l.targetScreenId) === newFolder;
+            if (!keep) disconnectedCount += 1;
+            return keep;
+          })
+        : s.flowLinks;
+
+      const hotspots = folderChanged
+        ? (s.hotspots ?? []).filter((h) => {
+            const keep = folderById.get(h.targetScreenId) === newFolder;
+            if (!keep) disconnectedCount += 1;
+            return keep;
+          })
+        : s.hotspots;
+
+      const assets = folderChanged
+        ? s.assets.map((asset) => ({
+            ...asset,
+            annotations: asset.annotations.map((ann) => {
+              if (ann.targetScreenId && folderById.get(ann.targetScreenId) !== newFolder) {
+                disconnectedCount += 1;
+                return { ...ann, targetScreenId: null };
+              }
+              return ann;
+            }),
+          }))
+        : s.assets;
+
+      return {
+        ...s,
+        module: newFolder,
+        parentScreenId: parentId,
+        flowLinks,
+        hotspots,
+        assets,
+        updatedAt: now,
+      };
+    }
+
+    if (!folderChanged) return s;
+
+    // Other screens: disconnect links pointing INTO the moved screen if they are in a different folder
+    const otherFolder = folderById.get(s.id) ?? 'Umum';
+    if (otherFolder === newFolder) return s;
+
+    let changed = false;
+    let parentId = s.parentScreenId ?? null;
+    if (parentId === screenId) {
+      parentId = null;
+      disconnectedCount += 1;
+      changed = true;
+    }
+
+    const flowLinks = (s.flowLinks ?? []).filter((l) => {
+      if (l.targetScreenId === screenId) {
+        disconnectedCount += 1;
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+
+    const hotspots = (s.hotspots ?? []).filter((h) => {
+      if (h.targetScreenId === screenId) {
+        disconnectedCount += 1;
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+
+    const assets = s.assets.map((asset) => {
+      let assetChanged = false;
+      const annotations = asset.annotations.map((ann) => {
+        if (ann.targetScreenId === screenId) {
+          disconnectedCount += 1;
+          assetChanged = true;
+          changed = true;
+          return { ...ann, targetScreenId: null };
+        }
+        return ann;
+      });
+      return assetChanged ? { ...asset, annotations } : asset;
+    });
+
+    if (!changed) return s;
+    return {
+      ...s,
+      parentScreenId: parentId,
+      flowLinks,
+      hotspots,
+      assets,
+      updatedAt: now,
+    };
+  });
+
+  return { screens: updated, disconnectedCount };
+}
+
+export function moveFolderWithDisconnect(
+  screens: ScreenItem[],
+  fromFolder: string,
+  targetParentFolder: string,
+): { screens: ScreenItem[]; disconnectedCount: number; newPath: string } {
+  const cleanFrom = normalizeFolderPath(fromFolder);
+  if (!cleanFrom) return { screens, disconnectedCount: 0, newPath: '' };
+  const leaf = cleanFrom.split('/').pop() || cleanFrom;
+  const cleanTargetParent = normalizeFolderPath(targetParentFolder);
+  const newPath = cleanTargetParent ? `${cleanTargetParent}/${leaf}` : leaf;
+
+  if (newPath === cleanFrom || newPath.startsWith(`${cleanFrom}/`)) {
+    return { screens, disconnectedCount: 0, newPath: cleanFrom };
+  }
+
+  const slashFrom = `${cleanFrom}/`;
+  const inSubtree = new Set<string>();
+  for (const s of screens) {
+    const mod = normalizeFolderPath(s.module) || 'Umum';
+    if (mod === cleanFrom || mod.startsWith(slashFrom)) {
+      inSubtree.add(s.id);
+    }
+  }
+
+  let disconnectedCount = 0;
+  const now = new Date().toISOString();
+  const next = screens.map((s) => {
+    const mod = normalizeFolderPath(s.module) || 'Umum';
+    const isMoved = inSubtree.has(s.id);
+    const mappedMod = isMoved ? remapNestedPath(mod, cleanFrom, newPath) : mod;
+
+    let changed = isMoved && mappedMod !== mod;
+    let parentId = s.parentScreenId ?? null;
+    if (parentId && isMoved !== inSubtree.has(parentId)) {
+      parentId = null;
+      disconnectedCount += 1;
+      changed = true;
+    }
+
+    const flowLinks = (s.flowLinks ?? []).filter((l) => {
+      if (isMoved !== inSubtree.has(l.targetScreenId)) {
+        disconnectedCount += 1;
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+
+    const hotspots = (s.hotspots ?? []).filter((h) => {
+      if (isMoved !== inSubtree.has(h.targetScreenId)) {
+        disconnectedCount += 1;
+        changed = true;
+        return false;
+      }
+      return true;
+    });
+
+    const assets = s.assets.map((asset) => {
+      let assetChanged = false;
+      const annotations = asset.annotations.map((ann) => {
+        if (ann.targetScreenId && isMoved !== inSubtree.has(ann.targetScreenId)) {
+          disconnectedCount += 1;
+          assetChanged = true;
+          changed = true;
+          return { ...ann, targetScreenId: null };
+        }
+        return ann;
+      });
+      return assetChanged ? { ...asset, annotations } : asset;
+    });
+
+    if (!changed) return s;
+    return {
+      ...s,
+      module: mappedMod,
+      parentScreenId: parentId,
+      flowLinks,
+      hotspots,
+      assets,
+      updatedAt: now,
+    };
+  });
+
+  return { screens: next, disconnectedCount, newPath };
+}
+
+export function renamePlanningFolder(
+  screens: ScreenItem[],
+  fromFolder: string,
+  newFullPath: string,
+): ScreenItem[] {
+  const cleanFrom = normalizeFolderPath(fromFolder);
+  const cleanTo = normalizeFolderPath(newFullPath);
+  if (!cleanFrom || !cleanTo || cleanFrom === cleanTo) return screens;
+  const slashFrom = `${cleanFrom}/`;
+  const now = new Date().toISOString();
+  return screens.map((s) => {
+    const mod = normalizeFolderPath(s.module) || 'Umum';
+    if (mod === cleanFrom || mod.startsWith(slashFrom)) {
+      return {
+        ...s,
+        module: remapNestedPath(mod, cleanFrom, cleanTo),
+        updatedAt: now,
+      };
+    }
+    return s;
+  });
 }
 
 export function removeScreenCascade(

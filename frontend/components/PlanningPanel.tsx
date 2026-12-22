@@ -14,6 +14,8 @@ import {
   ClipboardPaste,
   Copy,
   ExternalLink,
+  Folder,
+  FolderPlus,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
@@ -22,6 +24,7 @@ import {
   MapPin,
   Maximize2,
   Minus,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -47,7 +50,15 @@ import type {
   WikiPage,
 } from '../types/flowmingo';
 import { copyToClipboard } from '../utils/desktop';
-import { loadCollapsedFolders, saveCollapsedFolders } from '../utils/folders';
+import {
+  buildFolderTree,
+  collectOrderedFolderPaths,
+  type FolderTreeNode,
+  loadCollapsedFolders,
+  normalizeFolderPath,
+  remapCollapsedFolders,
+  saveCollapsedFolders,
+} from '../utils/folders';
 import { slugify } from '../utils/graph';
 import {
   buildFeatureFromScreen,
@@ -65,9 +76,12 @@ import {
   getPrimaryAsset,
   getSimilarityMeta,
   isSafeAssetUrl,
+  moveFolderWithDisconnect,
+  moveScreenWithDisconnect,
   parseFigmaFrameUrl,
   PLANNING_COLLAPSED_STORAGE_KEY,
   removeScreenCascade,
+  renamePlanningFolder,
   renumberAnnotations,
   SCREEN_STATUS_LABELS,
   SCREEN_STATUSES,
@@ -84,6 +98,7 @@ import { SplitHandle, usePersistedSplitSizes } from './SplitHandle';
 
 const PLANNING_SIDEBAR_WIDTH_KEY = 'flowmingo.planning.sidebarWidth.v1';
 const PLANNING_SIDEBAR_HEIGHT_KEY = 'flowmingo.planning.sidebarHeight.v1';
+const PLANNING_FOLDERS_STORAGE_KEY = 'flowmingo.planning.extraFolders.v1';
 
 const ASSET_STATES: ScreenAssetState[] = [
   'default',
@@ -160,10 +175,42 @@ export function PlanningPanel({
   const [collapsedModules, setCollapsedModules] = useState<
     Record<string, boolean>
   >(() => loadCollapsedFolders(PLANNING_COLLAPSED_STORAGE_KEY));
+  const [extraFolders, setExtraFolders] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(PLANNING_FOLDERS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dragItem, setDragItem] = useState<
+    { kind: 'screen'; id: string } | { kind: 'folder'; path: string } | null
+  >(null);
+  const [dropTarget, setDropTarget] = useState<
+    { kind: 'folder' | 'screen' | 'root'; id: string } | null
+  >(null);
+  const [moveNotice, setMoveNotice] = useState('');
 
   useEffect(() => {
     saveCollapsedFolders(PLANNING_COLLAPSED_STORAGE_KEY, collapsedModules);
   }, [collapsedModules]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        PLANNING_FOLDERS_STORAGE_KEY,
+        JSON.stringify(extraFolders),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [extraFolders]);
+
+  function showMoveNotice(msg: string) {
+    setMoveNotice(msg);
+    window.setTimeout(() => setMoveNotice(''), 3200);
+  }
 
   // Quick create form
   const [showAddForm, setShowAddForm] = useState(false);
@@ -256,20 +303,20 @@ export function PlanningPanel({
     });
   }, [screens, query, moduleFilter, typeFilter, statusFilter]);
 
-  const groupedTree = useMemo(() => {
+  const nestedFolderTree = useMemo(() => {
     const byMod = new Map<string, ScreenItem[]>();
     for (const s of filteredScreens) {
-      const mod = s.module.trim() || 'Umum';
+      const mod = normalizeFolderPath(s.module) || 'Umum';
       const list = byMod.get(mod) ?? [];
       list.push(s);
       byMod.set(mod, list);
     }
-    return [...byMod.entries()].map(([mod, list]) => ({
-      module: mod,
-      roots: buildScreenTree(list),
-      count: list.length,
-    }));
-  }, [filteredScreens]);
+    const orderedPaths = collectOrderedFolderPaths(
+      query.trim() ? [] : extraFolders,
+      filteredScreens.map((s) => normalizeFolderPath(s.module) || 'Umum'),
+    );
+    return buildFolderTree<ScreenItem>(orderedPaths, byMod);
+  }, [filteredScreens, extraFolders, query]);
 
   const currentScreen = useMemo(
     () =>
@@ -618,24 +665,155 @@ export function PlanningPanel({
     window.setTimeout(() => setConvertFeedback(''), 2500);
   }
 
-  function renderTreeNode(node: ScreenTreeNode) {
+  function handleCreateFolder(parentPath?: string) {
+    const raw = window.prompt(
+      parentPath
+        ? `Nama subfolder di dalam "${parentPath}":`
+        : 'Nama folder modul baru (gunakan "/" untuk nested):',
+      '',
+    );
+    const clean = normalizeFolderPath(raw);
+    if (!clean) return;
+    const full = parentPath ? `${normalizeFolderPath(parentPath)}/${clean}` : clean;
+    setExtraFolders((prev) => (prev.includes(full) ? prev : [...prev, full]));
+    setDraftModule(full);
+    if (parentPath) {
+      setCollapsedModules((prev) => {
+        const next = { ...prev };
+        delete next[normalizeFolderPath(parentPath)];
+        return next;
+      });
+    }
+  }
+
+  function handleRenameFolder(oldPath: string) {
+    const parts = oldPath.split('/');
+    const currentName = parts[parts.length - 1] || oldPath;
+    const raw = window.prompt(`Ubah nama folder "${oldPath}":`, currentName);
+    const cleanLeaf = normalizeFolderPath(raw);
+    if (!cleanLeaf || cleanLeaf === currentName) return;
+    const nextPath =
+      parts.length > 1
+        ? `${parts.slice(0, -1).join('/')}/${cleanLeaf}`
+        : cleanLeaf;
+    onChangeScreens(renamePlanningFolder(screens, oldPath, nextPath));
+    setExtraFolders((prev) =>
+      prev.map((f) =>
+        f === oldPath || f.startsWith(`${oldPath}/`)
+          ? `${nextPath}${f.slice(oldPath.length)}`
+          : f,
+      ),
+    );
+    setCollapsedModules((prev) => remapCollapsedFolders(prev, oldPath, nextPath));
+  }
+
+  function handleDropOnFolder(targetPath: string) {
+    if (!dragItem) return;
+    const cleanTarget = normalizeFolderPath(targetPath) || 'Umum';
+    if (dragItem.kind === 'screen') {
+      const res = moveScreenWithDisconnect(screens, dragItem.id, cleanTarget);
+      onChangeScreens(res.screens);
+      if (res.disconnectedCount > 0) {
+        showMoveNotice(
+          `Dipindah ke "${cleanTarget}" · ${res.disconnectedCount} koneksi prototype diputus`,
+        );
+      } else {
+        showMoveNotice(`Dipindah ke "${cleanTarget}"`);
+      }
+    } else if (dragItem.kind === 'folder') {
+      const res = moveFolderWithDisconnect(screens, dragItem.path, cleanTarget);
+      if (res.newPath !== dragItem.path) {
+        onChangeScreens(res.screens);
+        setExtraFolders((prev) =>
+          prev.map((f) =>
+            f === dragItem.path || f.startsWith(`${dragItem.path}/`)
+              ? `${res.newPath}${f.slice(dragItem.path.length)}`
+              : f,
+          ),
+        );
+        setCollapsedModules((prev) =>
+          remapCollapsedFolders(prev, dragItem.path, res.newPath),
+        );
+        showMoveNotice(
+          res.disconnectedCount > 0
+            ? `Folder dipindah ke "${res.newPath}" · ${res.disconnectedCount} koneksi prototype diputus`
+            : `Folder dipindah ke "${res.newPath}"`,
+        );
+      }
+    }
+    setDragItem(null);
+    setDropTarget(null);
+  }
+
+  function handleDropOnScreen(targetScreen: ScreenItem) {
+    if (!dragItem || dragItem.kind !== 'screen') return;
+    if (dragItem.id === targetScreen.id) return;
+    const targetMod = normalizeFolderPath(targetScreen.module) || 'Umum';
+    const res = moveScreenWithDisconnect(
+      screens,
+      dragItem.id,
+      targetMod,
+      targetScreen.id,
+    );
+    onChangeScreens(res.screens);
+    showMoveNotice(
+      res.disconnectedCount > 0
+        ? `Dijadikan sub-screen "${targetScreen.title}" · ${res.disconnectedCount} koneksi prototype diputus`
+        : `Dijadikan sub-screen "${targetScreen.title}"`,
+    );
+    setDragItem(null);
+    setDropTarget(null);
+  }
+
+  function renderTreeNode(node: ScreenTreeNode, baseIndent = 8) {
     const s = node.screen;
     const active = currentScreen?.id === s.id;
     const pinCount = countScreenAnnotations(s);
+    const isDropHere =
+      dropTarget?.kind === 'screen' &&
+      dropTarget.id === s.id &&
+      dragItem?.kind === 'screen' &&
+      dragItem.id !== s.id;
     return (
       <div key={s.id} className="flex flex-col gap-0.5">
         <button
           type="button"
+          draggable
+          onDragStart={(e) => {
+            e.stopPropagation();
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', `screen:${s.id}`);
+            setDragItem({ kind: 'screen', id: s.id });
+          }}
+          onDragEnd={() => {
+            setDragItem(null);
+            setDropTarget(null);
+          }}
+          onDragOver={(e) => {
+            if (!dragItem || dragItem.kind !== 'screen' || dragItem.id === s.id) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            setDropTarget({ kind: 'screen', id: s.id });
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handleDropOnScreen(s);
+          }}
           onClick={() => {
             setSelectedId(s.id);
             setActiveAssetId(null);
             setSelectedPinId(null);
           }}
-          style={{ paddingLeft: 8 + Math.min(node.depth, 4) * 14 }}
+          style={{ paddingLeft: baseIndent + Math.min(node.depth, 4) * 14 }}
           className={`w-full text-left pr-2 py-1.5 rounded-md border flex items-center gap-1.5 transition-colors cursor-pointer ${
-            active
-              ? 'bg-surface-container-high border-primary/70 text-on-surface'
-              : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
+            isDropHere
+              ? 'bg-[#38BDF8]/15 border-[#38BDF8] text-on-surface'
+              : active
+                ? 'bg-surface-container-high border-primary/70 text-on-surface'
+                : 'bg-surface-container-low/40 border-transparent text-on-surface-variant hover:border-outline hover:text-on-surface'
           }`}
         >
           <span
@@ -653,7 +831,119 @@ export function PlanningPanel({
             </span>
           )}
         </button>
-        {node.children.map((child) => renderTreeNode(child))}
+        {node.children.map((child) => renderTreeNode(child, baseIndent))}
+      </div>
+    );
+  }
+
+  function renderFolderNode(node: FolderTreeNode<ScreenItem>) {
+    const isCollapsed = query.trim()
+      ? false
+      : Boolean(collapsedModules[node.path]);
+    const isDropHere =
+      dropTarget?.kind === 'folder' &&
+      dropTarget.id === node.path &&
+      !(
+        dragItem?.kind === 'folder' &&
+        (dragItem.path === node.path || node.path.startsWith(`${dragItem.path}/`))
+      );
+    const roots = buildScreenTree(node.directItems);
+    const indent = node.depth * 14;
+    return (
+      <div key={node.path} className="flex flex-col gap-0.5">
+        <div
+          draggable
+          onDragStart={(e) => {
+            e.stopPropagation();
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', `folder:${node.path}`);
+            setDragItem({ kind: 'folder', path: node.path });
+          }}
+          onDragEnd={() => {
+            setDragItem(null);
+            setDropTarget(null);
+          }}
+          onDragOver={(e) => {
+            if (!dragItem) return;
+            if (
+              dragItem.kind === 'folder' &&
+              (dragItem.path === node.path ||
+                node.path.startsWith(`${dragItem.path}/`))
+            ) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            setDropTarget({ kind: 'folder', id: node.path });
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handleDropOnFolder(node.path);
+          }}
+          style={{ paddingLeft: 4 + indent }}
+          className={`group flex items-center gap-1 pr-1 py-1 rounded border transition-colors ${
+            isDropHere
+              ? 'bg-primary/15 border-primary'
+              : 'border-transparent hover:bg-surface-container-low'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              setCollapsedModules((prev) => {
+                const next = { ...prev };
+                if (next[node.path]) delete next[node.path];
+                else next[node.path] = true;
+                return next;
+              })
+            }
+            className="flex items-center gap-1 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+            )}
+            <Folder className="w-3.5 h-3.5 text-primary/80 shrink-0" aria-hidden="true" />
+            <span className="font-label text-[11px] text-on-surface tracking-wide truncate flex-1">
+              {node.name}
+            </span>
+          </button>
+          <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              title="Tambah subfolder"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCreateFolder(node.path);
+              }}
+              className="p-0.5 rounded text-on-surface-variant hover:text-primary cursor-pointer"
+            >
+              <FolderPlus className="w-3 h-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              title="Ubah nama folder"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRenameFolder(node.path);
+              }}
+              className="p-0.5 rounded text-on-surface-variant hover:text-on-surface cursor-pointer"
+            >
+              <Pencil className="w-2.5 h-2.5" aria-hidden="true" />
+            </button>
+          </div>
+          <span className="font-code text-[10px] text-on-surface-variant shrink-0 pl-0.5">
+            {node.totalCount}
+          </span>
+        </div>
+        {!isCollapsed && (
+          <div className="flex flex-col gap-0.5">
+            {node.children.map((child) => renderFolderNode(child))}
+            {roots.map((n) => renderTreeNode(n, 16 + indent))}
+          </div>
+        )}
       </div>
     );
   }
@@ -961,56 +1251,89 @@ export function PlanningPanel({
 
         {/* Sub-view body */}
         {subView === 'tree' ? (
-          <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-2 pr-1">
-            {groupedTree.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 p-4">
-                <Layers className="w-6 h-6 text-primary" aria-hidden="true" />
-                <p className="font-body text-body-sm text-on-surface-variant">
-                  Belum ada perencanaan screen untuk {projectName}. Klik{' '}
-                  <strong>Screen baru</strong> untuk mulai merancang page atau
-                  modal.
-                </p>
+          <div className="flex flex-col flex-1 min-h-0 gap-1.5">
+            <div className="shrink-0 flex items-center justify-between gap-1.5 text-[10.5px] text-on-surface-variant">
+              <span className="truncate">Seret folder/screen untuk nested</span>
+              <button
+                type="button"
+                onClick={() => handleCreateFolder()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-low border border-outline hover:border-primary hover:text-primary cursor-pointer shrink-0"
+              >
+                <FolderPlus className="w-3 h-3" aria-hidden="true" />
+                <span>Folder</span>
+              </button>
+            </div>
+            {moveNotice && (
+              <div
+                role="status"
+                className="shrink-0 px-2 py-1 rounded bg-burnt-orange-tint/60 border border-primary/50 text-[10.5px] text-on-primary-container"
+              >
+                {moveNotice}
               </div>
-            ) : (
-              groupedTree.map((grp) => {
-                const isCollapsed = query.trim()
-                  ? false
-                  : Boolean(collapsedModules[grp.module]);
-                return (
-                  <div key={grp.module} className="flex flex-col gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCollapsedModules((prev) => {
-                          const next = { ...prev };
-                          if (next[grp.module]) delete next[grp.module];
-                          else next[grp.module] = true;
-                          return next;
-                        })
-                      }
-                      className="flex items-center gap-1 px-1 py-1 rounded hover:bg-surface-container-low text-left cursor-pointer"
-                    >
-                      {isCollapsed ? (
-                        <ChevronRight className="w-3.5 h-3.5 text-on-surface-variant" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant" />
-                      )}
-                      <span className="font-label text-[11px] text-on-surface uppercase tracking-wider truncate flex-1">
-                        {grp.module}
-                      </span>
-                      <span className="font-code text-[10px] text-on-surface-variant">
-                        {grp.count}
-                      </span>
-                    </button>
-                    {!isCollapsed && (
-                      <div className="flex flex-col gap-0.5">
-                        {grp.roots.map((n) => renderTreeNode(n))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
             )}
+            {dragItem && (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDropTarget({ kind: 'root', id: 'root' });
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragItem.kind === 'screen') {
+                    const res = moveScreenWithDisconnect(screens, dragItem.id, 'Umum', null);
+                    onChangeScreens(res.screens);
+                    showMoveNotice(
+                      res.disconnectedCount > 0
+                        ? `Dilepas ke Root (Umum) · ${res.disconnectedCount} koneksi prototype diputus`
+                        : 'Dilepas ke Root (Umum)',
+                    );
+                  } else {
+                    const res = moveFolderWithDisconnect(screens, dragItem.path, '');
+                    if (res.newPath !== dragItem.path) {
+                      onChangeScreens(res.screens);
+                      setExtraFolders((prev) =>
+                        prev.map((f) =>
+                          f === dragItem.path || f.startsWith(`${dragItem.path}/`)
+                            ? `${res.newPath}${f.slice(dragItem.path.length)}`
+                            : f,
+                        ),
+                      );
+                      setCollapsedModules((prev) =>
+                        remapCollapsedFolders(prev, dragItem.path, res.newPath),
+                      );
+                      showMoveNotice(
+                        res.disconnectedCount > 0
+                          ? `Folder dilepas ke Root · ${res.disconnectedCount} koneksi prototype diputus`
+                          : 'Folder dilepas ke Root',
+                      );
+                    }
+                  }
+                  setDragItem(null);
+                  setDropTarget(null);
+                }}
+                className={`shrink-0 px-2 py-1.5 rounded border border-dashed text-center text-[10.5px] transition-colors ${
+                  dropTarget?.kind === 'root'
+                    ? 'border-primary bg-primary/15 text-primary'
+                    : 'border-outline-variant text-on-surface-variant'
+                }`}
+              >
+                Lepas di sini untuk pindah ke Root (memutus koneksi luar folder)
+              </div>
+            )}
+            <div className="flow-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pr-1">
+              {nestedFolderTree.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 p-4">
+                  <Layers className="w-6 h-6 text-primary" aria-hidden="true" />
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    Belum ada perencanaan screen untuk {projectName}. Klik{' '}
+                    <strong>Screen baru</strong> untuk mulai merancang page atau
+                    modal.
+                  </p>
+                </div>
+              ) : (
+                nestedFolderTree.map((node) => renderFolderNode(node))
+              )}
+            </div>
           </div>
         ) : (
           <div className="flex flex-col flex-1 min-h-0 gap-1.5">

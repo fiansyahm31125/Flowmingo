@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.36',
+    title: 'Nested Folder & Drag-and-Drop di Planning Tree (Auto-Putus Prototype)',
+    date: '2026-12-22',
+    summary:
+      'Panel Tree pada Fitur · Planning Mode kini mendukung folder bersarang (nested) dan drag-and-drop seperti halaman Wiki, lengkap dengan pemutusan otomatis koneksi prototype/flow ketika screen atau folder dipisahkan dari induk/foldernya.',
+    items: [
+      {
+        category: 'new',
+        text: 'Nested Folder di Planning Tree: buat folder/subfolder (+ Folder), ubah nama folder, serta simpan status buka/tutup setiap folder.',
+      },
+      {
+        category: 'new',
+        text: 'Drag-and-Drop folder & screen seperti Wiki: seret screen ke folder, seret screen ke screen lain untuk menjadikannya sub-screen, seret folder ke folder lain untuk nesting, atau lepas ke Root.',
+      },
+      {
+        category: 'new',
+        text: 'Auto-Putus Prototype: memindahkan screen atau folder keluar dari parent/folder lamanya otomatis memutus tautan parentScreenId, flowLinks, hotspot prototype, dan targetScreenId anotasi yang melintasi batas folder, disertai notifikasi jumlah koneksi yang diputus.',
+      },
+    ],
+  },
+  {
     version: '0.1.35',
     title: 'Mode Prototype Interaktif ala Figma, Hand-Pan Zoom & Fix Scroll Pohon Fitur',
     date: '2026-12-22',

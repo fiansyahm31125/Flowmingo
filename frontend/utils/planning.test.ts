@@ -8,6 +8,8 @@ import {
   getAssetImageUrl,
   getPlanningEdges,
   isSafeAssetUrl,
+  moveFolderWithDisconnect,
+  moveScreenWithDisconnect,
   parseFigmaFrameUrl,
   removeScreenCascade,
   renumberAnnotations,
@@ -236,5 +238,87 @@ describe('planning helpers', () => {
     expect(feat.title).toBe('Users Page');
     expect(feat.checklist).toHaveLength(1);
     expect(feat.status).toBe('proses');
+  });
+
+  it('auto-disconnects parent, flowLinks, hotspots, and annotation links when moving screen out of folder', () => {
+    const a = makeScreen({
+      id: 'scr_a',
+      module: '01. Onboarding',
+      flowLinks: [{ id: 'flw_1', targetScreenId: 'scr_b', label: 'Next' }],
+      hotspots: [{ id: 'hst_1', x: 10, y: 10, width: 20, height: 10, targetScreenId: 'scr_b', label: 'Btn' }],
+      assets: [
+        {
+          id: 'ast_a',
+          screenId: 'scr_a',
+          label: 'Default',
+          state: 'default',
+          viewport: 'desktop',
+          sourceType: 'url',
+          isPrimary: true,
+          order: 1,
+          annotations: [
+            {
+              id: 'ann_a',
+              assetId: 'ast_a',
+              number: 1,
+              x: 50,
+              y: 50,
+              label: 'Next',
+              elementType: 'button',
+              behavior: 'next',
+              targetScreenId: 'scr_b',
+            },
+          ],
+        },
+      ],
+    });
+    const b = makeScreen({
+      id: 'scr_b',
+      module: '01. Onboarding',
+      parentScreenId: 'scr_a',
+      flowLinks: [{ id: 'flw_2', targetScreenId: 'scr_a', label: 'Back' }],
+      hotspots: [{ id: 'hst_2', x: 5, y: 5, width: 10, height: 10, targetScreenId: 'scr_a', label: 'Back' }],
+    });
+
+    const moved = moveScreenWithDisconnect([a, b], 'scr_b', '02. Report History');
+    expect(moved.disconnectedCount).toBeGreaterThanOrEqual(5);
+    const nextA = moved.screens.find((s) => s.id === 'scr_a')!;
+    const nextB = moved.screens.find((s) => s.id === 'scr_b')!;
+    expect(nextB.module).toBe('02. Report History');
+    expect(nextB.parentScreenId).toBeNull();
+    expect(nextB.flowLinks).toEqual([]);
+    expect(nextB.hotspots).toEqual([]);
+    expect(nextA.flowLinks).toEqual([]);
+    expect(nextA.hotspots).toEqual([]);
+    expect(nextA.assets[0].annotations[0].targetScreenId).toBeNull();
+  });
+
+  it('nests folders via moveFolderWithDisconnect and keeps intra-subtree links intact', () => {
+    const a = makeScreen({
+      id: 'scr_a',
+      module: 'Onboarding/Step 1',
+      flowLinks: [{ id: 'flw_1', targetScreenId: 'scr_b', label: 'To Step 2' }],
+    });
+    const b = makeScreen({
+      id: 'scr_b',
+      module: 'Onboarding/Step 1',
+      parentScreenId: 'scr_a',
+    });
+    const ext = makeScreen({
+      id: 'scr_ext',
+      module: 'History',
+      flowLinks: [{ id: 'flw_ext', targetScreenId: 'scr_a', label: 'External' }],
+    });
+
+    const res = moveFolderWithDisconnect([a, b, ext], 'Onboarding/Step 1', 'Archive');
+    expect(res.newPath).toBe('Archive/Step 1');
+    expect(res.disconnectedCount).toBe(1);
+    const nextA = res.screens.find((s) => s.id === 'scr_a')!;
+    const nextB = res.screens.find((s) => s.id === 'scr_b')!;
+    const nextExt = res.screens.find((s) => s.id === 'scr_ext')!;
+    expect(nextA.module).toBe('Archive/Step 1');
+    expect(nextB.parentScreenId).toBe('scr_a');
+    expect(nextA.flowLinks).toHaveLength(1);
+    expect(nextExt.flowLinks).toEqual([]);
   });
 });
