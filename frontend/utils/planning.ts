@@ -379,6 +379,12 @@ export function formatPlanningSpecMarkdown(
       lines.push(
         `- **After (Hasil Kodingan):** ${hasAfter ? asset.afterExternalUrl || 'Terlampir (screenshot lokal)' : 'Belum ada'}`,
       );
+      if (typeof asset.similarityScore === 'number') {
+        lines.push(`- **Tingkat Kemiripan:** ${asset.similarityScore.toFixed(1)}%`);
+      }
+      if (asset.driveCompareUrl) {
+        lines.push(`- **Link Drive Comparison:** ${asset.driveCompareUrl}`);
+      }
       if (asset.annotations.length === 0) {
         lines.push('- *(Belum ada pin anotasi)*');
       } else {
@@ -406,6 +412,178 @@ export function formatPlanningSpecMarkdown(
   }
 
   return lines.join('\n');
+}
+
+export function getSimilarityMeta(score: number): {
+  label: string;
+  barClass: string;
+  textClass: string;
+} {
+  if (score >= 90) {
+    return {
+      label: 'Sangat Mirip (1:1)',
+      barClass: 'bg-success',
+      textClass: 'text-on-success-container',
+    };
+  }
+  if (score >= 70) {
+    return {
+      label: 'Cukup Mirip',
+      barClass: 'bg-primary',
+      textClass: 'text-primary',
+    };
+  }
+  return {
+    label: 'Perlu Revisi',
+    barClass: 'bg-error',
+    textClass: 'text-error',
+  };
+}
+
+function loadHtmlImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gagal memuat gambar untuk perbandingan.'));
+    img.src = src;
+  });
+}
+
+export async function computeImageSimilarityPercent(
+  beforeSrc: string,
+  afterSrc: string,
+): Promise<number> {
+  const [beforeImg, afterImg] = await Promise.all([
+    loadHtmlImage(beforeSrc),
+    loadHtmlImage(afterSrc),
+  ]);
+  const w = 160;
+  const h = 100;
+  const c1 = document.createElement('canvas');
+  const c2 = document.createElement('canvas');
+  c1.width = w;
+  c1.height = h;
+  c2.width = w;
+  c2.height = h;
+  const ctx1 = c1.getContext('2d');
+  const ctx2 = c2.getContext('2d');
+  if (!ctx1 || !ctx2) {
+    throw new Error('Canvas tidak tersedia di browser.');
+  }
+  ctx1.fillStyle = '#ffffff';
+  ctx1.fillRect(0, 0, w, h);
+  ctx2.fillStyle = '#ffffff';
+  ctx2.fillRect(0, 0, w, h);
+  ctx1.drawImage(beforeImg, 0, 0, w, h);
+  ctx2.drawImage(afterImg, 0, 0, w, h);
+  const d1 = ctx1.getImageData(0, 0, w, h).data;
+  const d2 = ctx2.getImageData(0, 0, w, h).data;
+  let totalDiff = 0;
+  const pixels = w * h;
+  for (let i = 0; i < d1.length; i += 4) {
+    const dr = Math.abs(d1[i] - d2[i]);
+    const dg = Math.abs(d1[i + 1] - d2[i + 1]);
+    const db = Math.abs(d1[i + 2] - d2[i + 2]);
+    totalDiff += (dr + dg + db) / (3 * 255);
+  }
+  const similarity = Math.max(0, Math.min(100, (1 - totalDiff / pixels) * 100));
+  return Math.round(similarity * 10) / 10;
+}
+
+export async function renderBeforeAfterCompositePng(input: {
+  title: string;
+  beforeSrc: string | null;
+  afterSrc: string | null;
+  beforeLabel: string;
+  afterLabel: string;
+  beforeCaption?: string | null;
+  afterCaption?: string | null;
+  similarityScore?: number | null;
+}): Promise<string> {
+  const [beforeImg, afterImg] = await Promise.all([
+    input.beforeSrc ? loadHtmlImage(input.beforeSrc).catch(() => null) : Promise.resolve(null),
+    input.afterSrc ? loadHtmlImage(input.afterSrc).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const panelW = 720;
+  const panelH = 440;
+  const pad = 24;
+  const gap = 20;
+  const headerH = 58;
+  const captionH = 40;
+  const footerH = typeof input.similarityScore === 'number' ? 38 : 0;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = pad * 2 + panelW * 2 + gap;
+  canvas.height = headerH + panelH + captionH + pad + footerH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas tidak tersedia.');
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText(`Before vs After — ${input.title}`, pad, 34);
+
+  const drawPanel = (
+    x: number,
+    img: HTMLImageElement | null,
+    tag: string,
+    color: string,
+    caption?: string | null,
+  ) => {
+    ctx.fillStyle = color;
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(tag, x, headerH + 14);
+    const boxY = headerH + 22;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.fillRect(x, boxY, panelW, panelH - 22);
+    ctx.strokeRect(x, boxY, panelW, panelH - 22);
+
+    if (img) {
+      const innerW = panelW - 16;
+      const innerH = panelH - 38;
+      const scale = Math.min(innerW / img.width, innerH / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(
+        img,
+        x + 8 + (innerW - dw) / 2,
+        boxY + 8 + (innerH - dh) / 2,
+        dw,
+        dh,
+      );
+    } else {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Belum ada gambar', x + panelW / 2 - 58, boxY + (panelH - 22) / 2);
+    }
+
+    if (caption) {
+      ctx.fillStyle = '#334155';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(caption.slice(0, 90), x + 4, boxY + panelH - 2);
+    }
+  };
+
+  drawPanel(pad, beforeImg, `BEFORE · ${input.beforeLabel}`, '#b45309', input.beforeCaption);
+  drawPanel(pad + panelW + gap, afterImg, `AFTER · ${input.afterLabel}`, '#15803d', input.afterCaption);
+
+  if (typeof input.similarityScore === 'number') {
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillText(
+      `Tingkat Kemiripan: ${input.similarityScore.toFixed(1)}% (${getSimilarityMeta(input.similarityScore).label})`,
+      pad,
+      canvas.height - 16,
+    );
+  }
+
+  return canvas.toDataURL('image/png');
 }
 
 export async function compressImageFileToDataUrl(

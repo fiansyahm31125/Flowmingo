@@ -1658,6 +1658,105 @@ pub async fn drive_push_shared_wikis(
     Ok(json!({ "fileId": id, "updatedAt": updated_at }))
 }
 
+#[tauri::command]
+pub async fn drive_upload_comparison_image(
+    app: AppHandle,
+    login: State<'_, GoogleLogin>,
+    writes: State<'_, DriveWrites>,
+    file_name: String,
+    image_base64: String,
+    existing_file_id: Option<String>,
+) -> Result<Value, String> {
+    let _guard = writes.0.lock().await;
+    let clean_name = file_name
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
+        .collect::<String>();
+    let safe_name = if clean_name.is_empty() {
+        "flowmingo-before-after.png".to_owned()
+    } else if clean_name.to_lowercase().ends_with(".png") {
+        clean_name
+    } else {
+        format!("{clean_name}.png")
+    };
+    let raw_b64 = image_base64
+        .trim()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(image_base64.trim());
+    let content = base64::engine::general_purpose::STANDARD
+        .decode(raw_b64)
+        .map_err(|_| "Data gambar PNG tidak valid.".to_owned())?;
+    if content.is_empty() || content.len() > WORKSPACE_LIMIT {
+        return Err("Ukuran gambar perbandingan melebihi batas 24 MiB.".into());
+    }
+
+    let mut token = login.drive_token(&app).await?;
+    let http = http_client()?;
+    let folder_id = match root_folder(&http, &token).await {
+        Ok(id) => id,
+        Err(err) if err.contains("HTTP 401:") => {
+            token = login.drive_force_refresh_token(&app).await?;
+            root_folder(&http, &token).await?
+        }
+        Err(err) => return Err(err),
+    };
+
+    let metadata = json!({
+        "name": safe_name,
+        "mimeType": "image/png",
+        "parents": [folder_id],
+        "appProperties": { "flowmingo": "comparison-v1" }
+    });
+    let (method, endpoint) = match existing_file_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|id| drive_file_id(id).ok())
+    {
+        Some(prev) => (Method::PATCH, format!("{UPLOAD}/{prev}")),
+        None => (Method::POST, UPLOAD.to_owned()),
+    };
+
+    let mut entropy = [0u8; 16];
+    getrandom::fill(&mut entropy).map_err(|_| "Gagal menyiapkan unggahan gambar.".to_owned())?;
+    let boundary = format!("flowmingo_img_{:x}", u128::from_be_bytes(entropy));
+    let mut body = format!(
+        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n--{boundary}\r\nContent-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(&content);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let response = http
+        .request(method, &endpoint)
+        .bearer_auth(&token)
+        .query(&[("uploadType", "multipart"), ("fields", "id")])
+        .header(
+            "Content-Type",
+            format!("multipart/related; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| "Gagal mengunggah gambar perbandingan ke Google Drive.".to_owned())?;
+    let file_id = drive_file_id(&read_json::<DriveFileRef>(response, 32_000).await?.id)?;
+
+    // Ensure shareable read link permission (best-effort; owner still gets link if blocked by org policy)
+    let _ = http
+        .post(format!("{FILES}/{file_id}/permissions"))
+        .bearer_auth(&token)
+        .query(&[("fields", "id")])
+        .json(&json!({ "type": "anyone", "role": "reader" }))
+        .send()
+        .await;
+
+    Ok(json!({
+        "fileId": file_id,
+        "link": format!("https://drive.google.com/file/d/{file_id}/view"),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -20,6 +20,7 @@ import {
   Link2,
   ListTree,
   MapPin,
+  Maximize2,
   Plus,
   Search,
   Sparkles,
@@ -58,6 +59,7 @@ import {
   getAssetImageUrl,
   getPlanningEdges,
   getPrimaryAsset,
+  getSimilarityMeta,
   isSafeAssetUrl,
   parseFigmaFrameUrl,
   PLANNING_COLLAPSED_STORAGE_KEY,
@@ -69,6 +71,7 @@ import {
   SCREEN_TYPES,
   type ScreenTreeNode,
 } from '../utils/planning';
+import { BeforeAfterComparisonModal } from './BeforeAfterComparisonModal';
 import { SplitHandle, usePersistedSplitSizes } from './SplitHandle';
 
 const PLANNING_SIDEBAR_WIDTH_KEY = 'flowmingo.planning.sidebarWidth.v1';
@@ -165,6 +168,7 @@ export function PlanningPanel({
   // Asset add & Before/After comparison state (PostDove TestRail-style)
   const [showAssetUrlForm, setShowAssetUrlForm] = useState<'before' | 'after' | null>(null);
   const [compareMode, setCompareMode] = useState<'split' | 'slider' | 'before' | 'after'>('split');
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [sliderPercent, setSliderPercent] = useState(50);
   const [activePasteSlot, setActivePasteSlot] = useState<'before' | 'after'>('before');
   const [assetUrlDraft, setAssetUrlDraft] = useState('');
@@ -392,6 +396,9 @@ export function PlanningPanel({
         afterDataUrl: payload.dataUrl,
         afterExternalUrl: payload.externalUrl,
         afterLabel: payload.label,
+        similarityScore: null,
+        similarityUpdatedAt: null,
+        driveCompareUrl: null,
       }));
       setAssetError('');
       return;
@@ -406,6 +413,9 @@ export function PlanningPanel({
           dataUrl: payload.dataUrl,
           externalUrl: payload.externalUrl,
           label: payload.label || a.label,
+          similarityScore: null,
+          similarityUpdatedAt: null,
+          driveCompareUrl: null,
         }));
         setAssetError('');
         return;
@@ -1612,10 +1622,25 @@ export function PlanningPanel({
                       ))}
                     </div>
                     {assetImageSrc && afterImageSrc && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-container text-on-success-container border border-success/40 font-label text-[10px]">
-                        <Check className="w-3 h-3" />
-                        Before &amp; After siap dibanding 1:1
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {typeof currentAsset.similarityScore === 'number' && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container border border-outline font-code text-[10px] font-semibold ${
+                              getSimilarityMeta(currentAsset.similarityScore).textClass
+                            }`}
+                          >
+                            Kemiripan {currentAsset.similarityScore.toFixed(1)}%
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setCompareModalOpen(true)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary border border-primary/50 font-label text-[10px] hover:bg-primary/25 cursor-pointer"
+                        >
+                          <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                          <span>Bandingkan 1:1</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -1661,12 +1686,24 @@ export function PlanningPanel({
                     </div>
                   ) : (
                     <div
-                      className={`grid gap-2 ${
+                      className={`relative grid gap-2 ${
                         compareMode === 'split'
                           ? 'grid-cols-1 lg:grid-cols-2'
                           : 'grid-cols-1'
                       }`}
                     >
+                      {/* Button right between Before and After to open comparison popup */}
+                      {compareMode === 'split' && (assetImageSrc || afterImageSrc) && (
+                        <button
+                          type="button"
+                          onClick={() => setCompareModalOpen(true)}
+                          title="Buka popup perbandingan Before vs After (zoom, download, link Drive & kemiripan)"
+                          aria-label="Buka popup Before vs After Comparison"
+                          className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-container-highest border border-primary/70 text-primary shadow-[0_6px_18px_rgba(0,0,0,0.55)] hover:bg-primary hover:text-on-primary transition-colors cursor-pointer absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
                       {/* BEFORE (Desain Figma) */}
                       {(compareMode === 'split' || compareMode === 'before' || compareMode === 'slider') && (
                         <div
@@ -2102,6 +2139,19 @@ export function PlanningPanel({
           </div>
         )}
       </section>
+      {compareModalOpen && currentScreen && currentAsset && (
+        <BeforeAfterComparisonModal
+          screen={currentScreen}
+          asset={currentAsset}
+          onUpdateAsset={(patch) =>
+            updateAsset(currentScreen.id, currentAsset.id, (a) => ({
+              ...a,
+              ...patch,
+            }))
+          }
+          onClose={() => setCompareModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

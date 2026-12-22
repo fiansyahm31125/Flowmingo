@@ -1925,6 +1925,66 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             let logs: Vec<Value> = state["mcpLogs"].as_array().cloned().unwrap_or_default().into_iter().take(limit).collect();
             read_ok(json!({ "total": logs.len(), "logs": logs }))
         }
+        "list_screen_comparisons" => {
+            let screen_filter = arg_str(args, "screenId");
+            let mod_filter = arg_str(args, "module").map(str::to_lowercase);
+            let min_sim = args["minSimilarity"].as_f64();
+            let max_sim = args["maxSimilarity"].as_f64();
+            let mut items: Vec<Value> = Vec::new();
+            for scr in state["screens"].as_array().into_iter().flatten() {
+                if let Some(sf) = screen_filter {
+                    let id_ok = scr["id"].as_str() == Some(sf) || scr["slug"].as_str() == Some(sf);
+                    if !id_ok {
+                        continue;
+                    }
+                }
+                if let Some(ref mf) = mod_filter {
+                    let m = scr["module"].as_str().unwrap_or("").to_lowercase();
+                    if !m.contains(mf) {
+                        continue;
+                    }
+                }
+                for ast in scr["assets"].as_array().into_iter().flatten() {
+                    let score = ast["similarityScore"].as_f64();
+                    if let Some(min_s) = min_sim {
+                        if score.is_none_or(|v| v < min_s) {
+                            continue;
+                        }
+                    }
+                    if let Some(max_s) = max_sim {
+                        if score.is_none_or(|v| v > max_s) {
+                            continue;
+                        }
+                    }
+                    let has_before = ast["dataUrl"].as_str().is_some_and(|x| !x.is_empty())
+                        || ast["externalUrl"].as_str().is_some_and(|x| !x.is_empty());
+                    let has_after = ast["afterDataUrl"].as_str().is_some_and(|x| !x.is_empty())
+                        || ast["afterExternalUrl"].as_str().is_some_and(|x| !x.is_empty());
+                    items.push(json!({
+                        "screenId": scr["id"],
+                        "title": scr["title"],
+                        "module": scr["module"],
+                        "type": scr["type"],
+                        "status": scr["status"],
+                        "fidelityGoal": scr["fidelityGoal"],
+                        "figmaFrameUrl": scr["figmaFrameUrl"],
+                        "figmaNodeId": scr["figmaNodeId"],
+                        "assetId": ast["id"],
+                        "label": ast["label"],
+                        "state": ast["state"],
+                        "viewport": ast["viewport"],
+                        "hasBefore": has_before,
+                        "hasAfter": has_after,
+                        "beforeCaption": ast["beforeCaption"],
+                        "afterCaption": ast["afterCaption"],
+                        "driveCompareUrl": ast["driveCompareUrl"],
+                        "similarityScore": score,
+                        "similarityUpdatedAt": ast["similarityUpdatedAt"],
+                    }));
+                }
+            }
+            read_ok(json!({ "total": items.len(), "comparisons": items }))
+        }
         "clear_mcp_logs" => {
             let cleared = state["mcpLogs"].as_array().map_or(0, Vec::len);
             state["mcpLogs"] = json!([]);

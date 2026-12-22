@@ -398,3 +398,18 @@ export async function pushSharedWikisToDrive(
     { link, wikis },
   );
 }
+
+export async function uploadComparisonImageToDrive(input: {
+  fileName: string;
+  imageBase64: string;
+  existingFileId?: string | null;
+}): Promise<{ fileId: string; link: string }> {
+  return invoke<{ fileId: string; link: string }>(
+    'drive_upload_comparison_image',
+    {
+      fileName: input.fileName,
+      imageBase64: input.imageBase64,
+      existingFileId: input.existingFileId ?? null,
+    },
+  );
+}

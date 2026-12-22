@@ -127,4 +127,51 @@ describe('flowmingo-mcp stdio bridge', () => {
     expect(cleared).toBeGreaterThan(0);
     expect(call(state, 'list_mcp_logs').structuredContent.total).toBe(0);
   });
+
+  it('lists Before/After screen comparisons and filters by similarityScore', () => {
+    const state: Json = {
+      screens: [
+        {
+          id: 'scr_form',
+          title: 'Generate Form',
+          module: 'Insight',
+          type: 'page',
+          status: 'review',
+          fidelityGoal: '1:1',
+          figmaNodeId: '22676:10478',
+          assets: [
+            {
+              id: 'ast_1',
+              label: 'FIGMA_01_GENERATE_FORM.PNG',
+              state: 'default',
+              viewport: 'desktop',
+              dataUrl: 'data:image/webp;base64,AAA',
+              afterDataUrl: 'data:image/webp;base64,BBB',
+              driveCompareUrl: 'https://drive.google.com/file/d/abc123456/view',
+              similarityScore: 93.5,
+              similarityUpdatedAt: '2026-12-22T00:00:00Z',
+            },
+            {
+              id: 'ast_2',
+              label: 'EMPTY_STATE.PNG',
+              state: 'empty',
+              viewport: 'desktop',
+              dataUrl: 'data:image/webp;base64,CCC',
+              afterDataUrl: 'data:image/webp;base64,DDD',
+              similarityScore: 62.0,
+            },
+          ],
+        },
+      ],
+    };
+
+    const all = call(state, 'list_screen_comparisons').structuredContent;
+    expect(all.total).toBe(2);
+    expect(all.comparisons[0].similarityScore).toBe(93.5);
+    expect(all.comparisons[0].driveCompareUrl).toContain('drive.google.com');
+
+    const needsFix = call(state, 'list_screen_comparisons', { maxSimilarity: 80 }).structuredContent;
+    expect(needsFix.total).toBe(1);
+    expect(needsFix.comparisons[0].assetId).toBe('ast_2');
+  });
 });

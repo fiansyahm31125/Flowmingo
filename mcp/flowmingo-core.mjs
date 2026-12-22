@@ -1048,6 +1048,45 @@ const HANDLERS = {
     const logs = s.mcpLogs.slice(0, limit);
     return read({ total: logs.length, logs });
   },
+  list_screen_comparisons: (s, a) => {
+    const screenFilter = argStr(a, 'screenId');
+    const modFilter = argStr(a, 'module')?.toLowerCase() ?? null;
+    const minSim = typeof a.minSimilarity === 'number' ? a.minSimilarity : null;
+    const maxSim = typeof a.maxSimilarity === 'number' ? a.maxSimilarity : null;
+    const screens = Array.isArray(s.screens) ? s.screens : [];
+    const items = [];
+    for (const scr of screens) {
+      if (screenFilter && scr.id !== screenFilter && scr.slug !== screenFilter) continue;
+      if (modFilter && !String(scr.module || '').toLowerCase().includes(modFilter)) continue;
+      for (const ast of Array.isArray(scr.assets) ? scr.assets : []) {
+        const score = typeof ast.similarityScore === 'number' ? ast.similarityScore : null;
+        if (minSim !== null && (score === null || score < minSim)) continue;
+        if (maxSim !== null && (score === null || score > maxSim)) continue;
+        items.push({
+          screenId: scr.id,
+          title: scr.title,
+          module: scr.module ?? null,
+          type: scr.type ?? 'page',
+          status: scr.status ?? 'draft',
+          fidelityGoal: scr.fidelityGoal ?? '1:1',
+          figmaFrameUrl: scr.figmaFrameUrl ?? null,
+          figmaNodeId: scr.figmaNodeId ?? null,
+          assetId: ast.id,
+          label: ast.label ?? '',
+          state: ast.state ?? 'default',
+          viewport: ast.viewport ?? 'desktop',
+          hasBefore: Boolean(ast.dataUrl || ast.externalUrl),
+          hasAfter: Boolean(ast.afterDataUrl || ast.afterExternalUrl),
+          beforeCaption: ast.beforeCaption ?? null,
+          afterCaption: ast.afterCaption ?? null,
+          driveCompareUrl: ast.driveCompareUrl ?? null,
+          similarityScore: score,
+          similarityUpdatedAt: ast.similarityUpdatedAt ?? null,
+        });
+      }
+    }
+    return read({ total: items.length, comparisons: items });
+  },
   clear_mcp_logs: (s) => {
     const cleared = Array.isArray(s.mcpLogs) ? s.mcpLogs.length : 0;
     s.mcpLogs = [];

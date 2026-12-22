@@ -1045,6 +1045,7 @@ fn main() {
             drive::drive_revoke_wiki_share,
             drive::drive_read_shared_wikis,
             drive::drive_push_shared_wikis,
+            drive::drive_upload_comparison_image,
             web_mode::get_web_mode_status,
             web_mode::set_web_mode,
             web_mode::open_web_mode_url

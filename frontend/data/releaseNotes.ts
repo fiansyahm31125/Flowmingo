@@ -22,6 +22,35 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.34',
+    title: 'Flow Board Ala Figma (Sambung Kartu & Akses Figma) + Popup Before/After & MCP',
+    date: '2026-12-22',
+    summary:
+      'Menghadirkan Flow Board interaktif ala Figma yang bisa disambungkan antar kartu dengan drag connector, akses cepat ke frame Figma langsung dari kartu, popup perbandingan Before vs After (zoom, Download PNG, Copy Drive Link, skor kemiripan %), serta tool MCP baru.',
+    items: [
+      {
+        category: 'new',
+        text: 'Flow Board ala Figma: tarik titik konektor dari sisi kanan kartu ke kartu lain untuk membuat koneksi alur (flow link), klik garis untuk memberi label atau menghapus koneksi, kontrol zoom (- / 100% / +), serta kanvas dinamis agar puluhan screen tetap rapi.',
+      },
+      {
+        category: 'new',
+        text: 'Akses Figma langsung di Flow Board: tombol buka frame Figma pada kartu, badge node ID, dan tool MCP upsert_screen_flow / remove_screen_flow / list_screen_flows agar AI agent atau integrasi Figma bisa membaca dan menyambungkan alur layar.',
+      },
+      {
+        category: 'new',
+        text: 'Popup Before vs After Comparison: tombol buka popup tepat di antara panel Before (Figma) dan After (Hasil Kodingan), lengkap dengan kontrol zoom in/out mandiri (50%–300%) per gambar serta keterangan (caption) di bawah masing-masing gambar.',
+      },
+      {
+        category: 'new',
+        text: 'Tombol Download (unduh gambar gabungan Before vs After PNG) dan Copy Drive Link (unggah otomatis ke My Drive/Flowmingo dan salin tautan Google Drive).',
+      },
+      {
+        category: 'new',
+        text: 'Tingkat Kemiripan otomatis (0–100%) di bagian bawah popup perbandingan dengan indikator warna, tombol Hitung Ulang, dan tool MCP list_screen_comparisons.',
+      },
+    ],
+  },
+  {
     version: '0.1.33',
     title: 'Lebih Cepat dan Lebih Rapi',
     date: '2026-12-22',

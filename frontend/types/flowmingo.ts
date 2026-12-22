@@ -74,6 +74,14 @@ export interface ScreenAsset {
   afterDataUrl?: string | null;
   afterExternalUrl?: string | null;
   afterLabel?: string | null;
+  /** Optional captions & cached Google Drive comparison link */
+  beforeCaption?: string | null;
+  afterCaption?: string | null;
+  driveCompareUrl?: string | null;
+  driveCompareFileId?: string | null;
+  /** Visual similarity score (0..100) between Before (Figma) and After (code) */
+  similarityScore?: number | null;
+  similarityUpdatedAt?: string | null;
   isPrimary: boolean;
   order: number;
   annotations: ScreenAnnotation[];
