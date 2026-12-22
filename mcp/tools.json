@@ -659,6 +659,47 @@
       }
     },
     {
+      "name": "list_screen_flows",
+      "scope": "features",
+      "access": "read",
+      "description": "Daftar seluruh screen di Flow Board (Figma URL, node ID, posisi) dan koneksi alurnya (flowLinks, parentScreenId).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module": { "type": "string", "description": "Opsional: filter nama modul." }
+        }
+      }
+    },
+    {
+      "name": "upsert_screen_flow",
+      "scope": "features",
+      "access": "write",
+      "description": "Hubungkan atau perbarui koneksi alur (flowLink) antar dua screen di Flow Board, seperti sambungan prototipe di Figma.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["sourceScreenId", "targetScreenId"],
+        "properties": {
+          "sourceScreenId": { "type": "string", "description": "ID atau slug screen asal." },
+          "targetScreenId": { "type": "string", "description": "ID atau slug screen tujuan." },
+          "label": { "type": "string", "description": "Label aksi transisi (mis. Klik Lanjut)." }
+        }
+      }
+    },
+    {
+      "name": "remove_screen_flow",
+      "scope": "features",
+      "access": "write",
+      "description": "Hapus koneksi alur (flowLink) dari screen asal ke screen tujuan di Flow Board.",
+      "inputSchema": {
+        "type": "object",
+        "required": ["sourceScreenId", "targetScreenId"],
+        "properties": {
+          "sourceScreenId": { "type": "string", "description": "ID atau slug screen asal." },
+          "targetScreenId": { "type": "string", "description": "ID atau slug screen tujuan." }
+        }
+      }
+    },
+    {
       "name": "clear_mcp_logs",
       "scope": "logs",
       "access": "write",

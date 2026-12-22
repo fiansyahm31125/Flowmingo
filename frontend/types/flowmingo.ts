@@ -87,6 +87,12 @@ export interface ScreenAsset {
   annotations: ScreenAnnotation[];
 }
 
+export interface ScreenFlowLink {
+  id: string;
+  targetScreenId: string;
+  label?: string | null;
+}
+
 export interface ScreenItem {
   id: string;
   projectId?: string | null;
@@ -95,6 +101,7 @@ export interface ScreenItem {
   title: string;
   slug: string;
   parentScreenId?: string | null;
+  flowLinks?: ScreenFlowLink[];
   route?: string | null;
   triggerLabel?: string | null;
   summary: string;

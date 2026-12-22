@@ -46,8 +46,9 @@ export interface PlanningEdge {
   id: string;
   source: string;
   target: string;
-  kind: 'parent' | 'action';
+  kind: 'parent' | 'action' | 'flow';
   label?: string;
+  linkId?: string;
 }
 
 export interface ScreenTreeNode {
@@ -66,6 +67,10 @@ export function createAssetId(): string {
 
 export function createAnnotationId(): string {
   return `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createFlowLinkId(): string {
+  return `flw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
 export function isSafeAssetUrl(raw?: string | null): boolean {
@@ -190,6 +195,27 @@ export function getPlanningEdges(screens: ScreenItem[]): PlanningEdge[] {
       }
     }
 
+    for (const link of screen.flowLinks ?? []) {
+      if (
+        link.targetScreenId &&
+        link.targetScreenId !== screen.id &&
+        validIds.has(link.targetScreenId)
+      ) {
+        const id = `flow:${screen.id}->${link.targetScreenId}:${link.id}`;
+        if (!seen.has(id)) {
+          seen.add(id);
+          edges.push({
+            id,
+            source: screen.id,
+            target: link.targetScreenId,
+            kind: 'flow',
+            label: link.label?.trim() || undefined,
+            linkId: link.id,
+          });
+        }
+      }
+    }
+
     for (const asset of screen.assets) {
       for (const ann of asset.annotations) {
         if (
@@ -259,6 +285,7 @@ export function removeScreenCascade(
     .map((s) => ({
       ...s,
       parentScreenId: s.parentScreenId === screenId ? null : s.parentScreenId,
+      flowLinks: (s.flowLinks ?? []).filter((l) => l.targetScreenId !== screenId),
       assets: s.assets.map((asset) => ({
         ...asset,
         annotations: asset.annotations.map((ann) =>
@@ -401,6 +428,16 @@ export function formatPlanningSpecMarkdown(
           if (target) lines.push(`   - Navigasi ke: **${target.title}** (${target.type})`);
         }
       }
+    }
+  }
+
+  if ((screen.flowLinks ?? []).length > 0) {
+    lines.push('', '## Alur Navigasi (Flow Board)');
+    for (const link of screen.flowLinks ?? []) {
+      const target = screenById.get(link.targetScreenId);
+      if (!target) continue;
+      const lbl = link.label?.trim() ? ` — *${link.label.trim()}*` : '';
+      lines.push(`- → **${target.title}** (${target.type})${lbl}`);
     }
   }
 

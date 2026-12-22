@@ -121,12 +121,41 @@ describe('planning helpers', () => {
       ],
     });
     const modal = makeScreen({ id: 'scr_modal', parentScreenId: 'scr_page' });
-    const child = makeScreen({ id: 'scr_child', parentScreenId: 'scr_modal' });
+    const child = makeScreen({
+      id: 'scr_child',
+      parentScreenId: 'scr_modal',
+      flowLinks: [{ id: 'flw_1', targetScreenId: 'scr_modal', label: 'Kembali' }],
+    });
 
     const after = removeScreenCascade([page, modal, child], 'scr_modal');
     expect(after).toHaveLength(2);
     expect(after.find((s) => s.id === 'scr_child')?.parentScreenId).toBeNull();
+    expect(after.find((s) => s.id === 'scr_child')?.flowLinks).toEqual([]);
     expect(after.find((s) => s.id === 'scr_page')?.assets[0].annotations[0].targetScreenId).toBeNull();
+  });
+
+  it('includes manual flowLinks in graph edges and markdown spec export', () => {
+    const a = makeScreen({
+      id: 'scr_a',
+      title: 'Onboard',
+      flowLinks: [{ id: 'flw_1', targetScreenId: 'scr_b', label: 'Lanjut' }],
+    });
+    const b = makeScreen({ id: 'scr_b', title: 'Topic Settings' });
+
+    const edges = getPlanningEdges([a, b]);
+    expect(edges).toContainEqual({
+      id: 'flow:scr_a->scr_b:flw_1',
+      source: 'scr_a',
+      target: 'scr_b',
+      kind: 'flow',
+      label: 'Lanjut',
+      linkId: 'flw_1',
+    });
+
+    const md = formatPlanningSpecMarkdown(a, [a, b]);
+    expect(md).toContain('## Alur Navigasi (Flow Board)');
+    expect(md).toContain('**Topic Settings**');
+    expect(md).toContain('Lanjut');
   });
 
   it('renumbers annotations, clamps coordinates, and validates safe asset urls', () => {

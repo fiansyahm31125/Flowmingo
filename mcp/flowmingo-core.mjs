@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SERVER_VERSION = '0.1.33';
+const SERVER_VERSION = '0.1.34';
 const CATALOG = JSON.parse(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'),
 );
@@ -1086,6 +1086,87 @@ const HANDLERS = {
       }
     }
     return read({ total: items.length, comparisons: items });
+  },
+  list_screen_flows: (s, a) => {
+    const modFilter = (argStr(a, 'module') || '').toLowerCase();
+    const screens = Array.isArray(s.screens) ? s.screens : [];
+    const filtered = modFilter
+      ? screens.filter((scr) => String(scr.module || '').toLowerCase().includes(modFilter))
+      : screens;
+    const nodes = filtered.map((scr) => ({
+      id: scr.id,
+      slug: scr.slug ?? null,
+      title: scr.title,
+      module: scr.module ?? null,
+      type: scr.type ?? 'page',
+      status: scr.status ?? 'draft',
+      parentScreenId: scr.parentScreenId ?? null,
+      figmaFrameUrl: scr.figmaFrameUrl ?? null,
+      figmaNodeId: scr.figmaNodeId ?? null,
+      position: scr.position ?? { x: 40, y: 40 },
+      flowLinks: Array.isArray(scr.flowLinks) ? scr.flowLinks : [],
+    }));
+    const edges = [];
+    for (const scr of filtered) {
+      if (scr.parentScreenId) {
+        edges.push({ source: scr.parentScreenId, target: scr.id, kind: 'parent', label: scr.triggerLabel ?? null });
+      }
+      for (const link of Array.isArray(scr.flowLinks) ? scr.flowLinks : []) {
+        if (link?.targetScreenId) {
+          edges.push({
+            id: link.id ?? null,
+            source: scr.id,
+            target: link.targetScreenId,
+            kind: 'flow',
+            label: link.label ?? null,
+          });
+        }
+      }
+    }
+    return read({ totalScreens: nodes.length, totalEdges: edges.length, screens: nodes, edges });
+  },
+  upsert_screen_flow: (s, a) => {
+    const srcRef = argStr(a, 'sourceScreenId');
+    const tgtRef = argStr(a, 'targetScreenId');
+    if (!srcRef || !tgtRef) throw new Error("Parameter 'sourceScreenId' dan 'targetScreenId' wajib diisi.");
+    const screens = Array.isArray(s.screens) ? s.screens : [];
+    const src = screens.find((x) => x.id === srcRef || x.slug === srcRef);
+    const tgt = screens.find((x) => x.id === tgtRef || x.slug === tgtRef);
+    if (!src) throw new Error(`Screen asal '${srcRef}' tidak ditemukan.`);
+    if (!tgt) throw new Error(`Screen tujuan '${tgtRef}' tidak ditemukan.`);
+    if (src.id === tgt.id) throw new Error('Screen asal dan tujuan tidak boleh sama.');
+    if (!Array.isArray(src.flowLinks)) src.flowLinks = [];
+    const label = typeof a.label === 'string' ? a.label.trim() : null;
+    const existing = src.flowLinks.find((l) => l.targetScreenId === tgt.id);
+    if (existing) {
+      if (label !== null) existing.label = label;
+      src.updatedAt = nowIso();
+      appendLog(s, 'upsert_screen_flow', `Flow '${src.title}' -> '${tgt.title}' diperbarui`);
+      return wrote({ sourceScreenId: src.id, targetScreenId: tgt.id, link: existing, updated: true });
+    }
+    const link = { id: newItemId('flw'), targetScreenId: tgt.id, label: label || '' };
+    src.flowLinks.push(link);
+    src.updatedAt = nowIso();
+    appendLog(s, 'upsert_screen_flow', `Flow '${src.title}' -> '${tgt.title}' dibuat`);
+    return wrote({ sourceScreenId: src.id, targetScreenId: tgt.id, link, updated: false });
+  },
+  remove_screen_flow: (s, a) => {
+    const srcRef = argStr(a, 'sourceScreenId');
+    const tgtRef = argStr(a, 'targetScreenId');
+    if (!srcRef || !tgtRef) throw new Error("Parameter 'sourceScreenId' dan 'targetScreenId' wajib diisi.");
+    const screens = Array.isArray(s.screens) ? s.screens : [];
+    const src = screens.find((x) => x.id === srcRef || x.slug === srcRef);
+    if (!src) throw new Error(`Screen asal '${srcRef}' tidak ditemukan.`);
+    const tgt = screens.find((x) => x.id === tgtRef || x.slug === tgtRef);
+    const tgtId = tgt ? tgt.id : tgtRef;
+    const before = Array.isArray(src.flowLinks) ? src.flowLinks.length : 0;
+    src.flowLinks = (Array.isArray(src.flowLinks) ? src.flowLinks : []).filter((l) => l.targetScreenId !== tgtId);
+    const removed = before - src.flowLinks.length;
+    if (removed > 0) {
+      src.updatedAt = nowIso();
+      appendLog(s, 'remove_screen_flow', `Flow '${src.title}' -> '${tgtId}' dihapus`);
+    }
+    return wrote({ sourceScreenId: src.id, targetScreenId: tgtId, removed });
   },
   clear_mcp_logs: (s) => {
     const cleared = Array.isArray(s.mcpLogs) ? s.mcpLogs.length : 0;

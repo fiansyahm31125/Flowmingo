@@ -21,6 +21,7 @@ import {
   ListTree,
   MapPin,
   Maximize2,
+  Minus,
   Plus,
   Search,
   Sparkles,
@@ -28,6 +29,7 @@ import {
   Star,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   FeatureItem,
@@ -54,6 +56,7 @@ import {
   countScreenAnnotations,
   createAnnotationId,
   createAssetId,
+  createFlowLinkId,
   createScreenId,
   formatPlanningSpecMarkdown,
   getAssetImageUrl,
@@ -184,7 +187,8 @@ export function PlanningPanel({
   const [copiedSpec, setCopiedSpec] = useState(false);
   const [convertFeedback, setConvertFeedback] = useState('');
 
-  // Flow board card drag
+  // Flow board card drag, wire connector, zoom & selected edge
+  const [boardZoom, setBoardZoom] = useState(1);
   const [dragCard, setDragCard] = useState<{
     id: string;
     pointerId: number;
@@ -193,6 +197,18 @@ export function PlanningPanel({
     origX: number;
     origY: number;
   } | null>(null);
+  const [wireDrag, setWireDrag] = useState<{
+    sourceId: string;
+    pointerId: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const [hoverTargetId, setHoverTargetId] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<{
+    sourceId: string;
+    linkId: string;
+  } | null>(null);
+  const boardCanvasRef = useRef<HTMLDivElement | null>(null);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -634,11 +650,84 @@ export function PlanningPanel({
     );
   }
 
-  // Flow Board drag handlers
+  // Flow Board dimensions & helpers
+  const boardBounds = useMemo(() => {
+    let maxX = 0;
+    let maxY = 0;
+    for (const s of filteredScreens) {
+      if (s.position.x > maxX) maxX = s.position.x;
+      if (s.position.y > maxY) maxY = s.position.y;
+    }
+    return {
+      width: Math.max(960, maxX + 300),
+      height: Math.max(600, maxY + 220),
+    };
+  }, [filteredScreens]);
+
+  const activeFlowLink = useMemo(() => {
+    if (!selectedEdge) return null;
+    const src = screens.find((s) => s.id === selectedEdge.sourceId);
+    const link = src?.flowLinks?.find((l) => l.id === selectedEdge.linkId);
+    if (!src || !link) return null;
+    const tgt = screens.find((s) => s.id === link.targetScreenId) ?? null;
+    return { src, link, tgt };
+  }, [selectedEdge, screens]);
+
+  function addFlowLink(sourceId: string, targetId: string) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const src = screens.find((s) => s.id === sourceId);
+    if (!src) return;
+    const existing = src.flowLinks ?? [];
+    if (existing.some((l) => l.targetScreenId === targetId)) return;
+    const nextLink = { id: createFlowLinkId(), targetScreenId: targetId, label: '' };
+    updateScreen(sourceId, { flowLinks: [...existing, nextLink] });
+    setSelectedEdge({ sourceId, linkId: nextLink.id });
+  }
+
+  function updateFlowLinkLabel(sourceId: string, linkId: string, label: string) {
+    const src = screens.find((s) => s.id === sourceId);
+    if (!src) return;
+    updateScreen(sourceId, {
+      flowLinks: (src.flowLinks ?? []).map((l) =>
+        l.id === linkId ? { ...l, label } : l,
+      ),
+    });
+  }
+
+  function removeFlowLink(sourceId: string, linkId: string) {
+    const src = screens.find((s) => s.id === sourceId);
+    if (!src) return;
+    updateScreen(sourceId, {
+      flowLinks: (src.flowLinks ?? []).filter((l) => l.id !== linkId),
+    });
+    if (selectedEdge?.sourceId === sourceId && selectedEdge.linkId === linkId) {
+      setSelectedEdge(null);
+    }
+  }
+
+  function clientToBoardCoords(clientX: number, clientY: number) {
+    const rect = boardCanvasRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left) / boardZoom,
+      y: (clientY - rect.top) / boardZoom,
+    };
+  }
+
+  // Flow Board drag & wire handlers
   function onBoardPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (wireDrag && wireDrag.pointerId === e.pointerId) {
+      const pt = clientToBoardCoords(e.clientX, e.clientY);
+      setWireDrag((prev) => (prev ? { ...prev, curX: pt.x, curY: pt.y } : null));
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const cardEl = el?.closest('[data-board-screen-id]') as HTMLElement | null;
+      const tid = cardEl?.getAttribute('data-board-screen-id') ?? null;
+      setHoverTargetId(tid && tid !== wireDrag.sourceId ? tid : null);
+      return;
+    }
     if (!dragCard || dragCard.pointerId !== e.pointerId) return;
-    const dx = e.clientX - dragCard.startX;
-    const dy = e.clientY - dragCard.startY;
+    const dx = (e.clientX - dragCard.startX) / boardZoom;
+    const dy = (e.clientY - dragCard.startY) / boardZoom;
     const nextX = Math.max(12, Math.round(dragCard.origX + dx));
     const nextY = Math.max(12, Math.round(dragCard.origY + dy));
     onChangeScreens(
@@ -649,6 +738,17 @@ export function PlanningPanel({
   }
 
   function onBoardPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (wireDrag && wireDrag.pointerId === e.pointerId) {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const cardEl = el?.closest('[data-board-screen-id]') as HTMLElement | null;
+      const tid = cardEl?.getAttribute('data-board-screen-id') ?? null;
+      if (tid && tid !== wireDrag.sourceId) {
+        addFlowLink(wireDrag.sourceId, tid);
+      }
+      setWireDrag(null);
+      setHoverTargetId(null);
+      return;
+    }
     if (!dragCard || dragCard.pointerId !== e.pointerId) return;
     setDragCard(null);
   }
@@ -905,129 +1005,421 @@ export function PlanningPanel({
             )}
           </div>
         ) : (
-          <div
-            onPointerMove={onBoardPointerMove}
-            onPointerUp={onBoardPointerUp}
-            onPointerCancel={() => setDragCard(null)}
-            className="flow-scroll relative flex-1 min-h-0 overflow-auto rounded-md bg-surface-container-low border border-outline"
-          >
-            <div className="relative min-w-[960px] min-h-[600px]">
-              {/* SVG Edges */}
-              <svg
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 w-full h-full"
-              >
-                <defs>
-                  <marker
-                    id="plan-arrow"
-                    markerWidth="8"
-                    markerHeight="8"
-                    refX="7"
-                    refY="4"
-                    orient="auto"
-                  >
-                    <path d="M0,0 L8,4 L0,8 Z" fill="#F97316" />
-                  </marker>
-                </defs>
-                {boardEdges.map((edge) => {
-                  const src = filteredScreens.find((s) => s.id === edge.source);
-                  const tgt = filteredScreens.find((s) => s.id === edge.target);
-                  if (!src || !tgt) return null;
-                  const x1 = src.position.x + 190;
-                  const y1 = src.position.y + 52;
-                  const x2 = tgt.position.x;
-                  const y2 = tgt.position.y + 52;
-                  const cx = (x1 + x2) / 2;
-                  return (
-                    <path
-                      key={edge.id}
-                      d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
-                      fill="none"
-                      stroke={edge.kind === 'action' ? '#F97316' : '#64748B'}
-                      strokeWidth={edge.kind === 'action' ? 2 : 1.5}
-                      strokeDasharray={edge.kind === 'parent' ? '4 4' : undefined}
-                      markerEnd="url(#plan-arrow)"
-                    />
-                  );
-                })}
-              </svg>
-
-              {filteredScreens.map((s) => {
-                const primary = getPrimaryAsset(s);
-                const thumb = primary
-                  ? primary.dataUrl && isSafeAssetUrl(primary.dataUrl)
-                    ? primary.dataUrl
-                    : primary.externalUrl && isSafeAssetUrl(primary.externalUrl)
-                      ? primary.externalUrl
-                      : null
-                  : null;
-                const active = currentScreen?.id === s.id;
-                const pinCount = countScreenAnnotations(s);
-                return (
-                  <div
-                    key={s.id}
-                    style={{ left: s.position.x, top: s.position.y, width: 190 }}
-                    onPointerDown={(e) => {
-                      if (!e.isPrimary || e.button !== 0) return;
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      setSelectedId(s.id);
-                      setActiveAssetId(null);
-                      setSelectedPinId(null);
-                      setDragCard({
-                        id: s.id,
-                        pointerId: e.pointerId,
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        origX: s.position.x,
-                        origY: s.position.y,
-                      });
-                    }}
-                    className={`absolute rounded-lg border bg-surface-container p-2 cursor-grab active:cursor-grabbing select-none shadow-md transition-colors ${
-                      active
-                        ? 'border-primary shadow-[0_0_16px_-4px_rgba(249,115,22,0.5)]'
-                        : 'border-outline hover:border-outline-variant'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 mb-1">
-                      <span
-                        className={`px-1 py-0.5 rounded border font-code text-[9px] ${TYPE_BADGE[s.type]}`}
-                      >
-                        {SCREEN_TYPE_LABELS[s.type]}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-full border font-label text-[9px] ${STATUS_BADGE[s.status]}`}
-                      >
-                        {SCREEN_STATUS_LABELS[s.status]}
-                      </span>
-                    </div>
-                    {thumb ? (
-                      <img
-                        src={thumb}
-                        alt={s.title}
-                        loading="lazy"
-                        className="w-full h-20 object-cover rounded bg-surface-container-low border border-outline mb-1.5 pointer-events-none"
-                      />
-                    ) : (
-                      <div className="w-full h-16 rounded bg-surface-container-low border border-dashed border-outline flex items-center justify-center mb-1.5">
-                        <ImageIcon className="w-4 h-4 text-on-surface-variant/50" />
-                      </div>
-                    )}
-                    <p className="font-title text-[12px] text-on-surface truncate">
-                      {s.title}
-                    </p>
-                    <div className="flex items-center justify-between text-[10px] text-on-surface-variant mt-0.5">
-                      <span className="font-code truncate">
-                        {s.route || s.triggerLabel || s.module}
-                      </span>
-                      <span className="inline-flex items-center gap-0.5 text-primary shrink-0">
-                        <MapPin className="w-2.5 h-2.5" />
-                        {pinCount}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+          <div className="flex flex-col flex-1 min-h-0 gap-1.5">
+            {/* Flow Board toolbar */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-2 py-1 rounded-md bg-surface-container-low border border-outline text-[10.5px] text-on-surface-variant">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-[#38BDF8]" />
+                  <span>Tarik titik kanan kartu untuk menyambung alur</span>
+                </span>
+                <span className="font-code text-on-surface">
+                  {boardEdges.length} koneksi
+                </span>
+              </div>
+              <div className="inline-flex items-center rounded bg-surface-container border border-outline">
+                <button
+                  type="button"
+                  title="Perkecil Flow Board"
+                  onClick={() =>
+                    setBoardZoom((z) => Math.max(0.5, Math.round((z - 0.1) * 10) / 10))
+                  }
+                  className="p-1 hover:text-on-surface cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  title="Reset zoom 100%"
+                  onClick={() => setBoardZoom(1)}
+                  className="px-1.5 font-code text-[10px] text-on-surface cursor-pointer"
+                >
+                  {Math.round(boardZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  title="Perbesar Flow Board"
+                  onClick={() =>
+                    setBoardZoom((z) => Math.min(1.5, Math.round((z + 0.1) * 10) / 10))
+                  }
+                  className="p-1 hover:text-on-surface cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </div>
             </div>
+
+            <div
+              onPointerMove={onBoardPointerMove}
+              onPointerUp={onBoardPointerUp}
+              onPointerCancel={() => {
+                setDragCard(null);
+                setWireDrag(null);
+                setHoverTargetId(null);
+              }}
+              onClick={(e) => {
+                if (e.target === e.currentTarget || e.target === boardCanvasRef.current) {
+                  setSelectedEdge(null);
+                }
+              }}
+              className="flow-scroll relative flex-1 min-h-0 overflow-auto rounded-md bg-surface-container-low border border-outline"
+            >
+              <div
+                style={{
+                  width: Math.round(boardBounds.width * boardZoom),
+                  height: Math.round(boardBounds.height * boardZoom),
+                }}
+                className="relative"
+              >
+                <div
+                  ref={boardCanvasRef}
+                  style={{
+                    width: boardBounds.width,
+                    height: boardBounds.height,
+                    transform: `scale(${boardZoom})`,
+                    transformOrigin: '0 0',
+                  }}
+                  className="relative"
+                >
+                  {/* SVG Edges */}
+                  <svg
+                    width={boardBounds.width}
+                    height={boardBounds.height}
+                    aria-label="Koneksi alur Flow Board"
+                    className="pointer-events-none absolute inset-0"
+                  >
+                    <defs>
+                      <marker
+                        id="plan-arrow"
+                        markerWidth="8"
+                        markerHeight="8"
+                        refX="7"
+                        refY="4"
+                        orient="auto"
+                      >
+                        <path d="M0,0 L8,4 L0,8 Z" fill="#F97316" />
+                      </marker>
+                      <marker
+                        id="plan-arrow-flow"
+                        markerWidth="8"
+                        markerHeight="8"
+                        refX="7"
+                        refY="4"
+                        orient="auto"
+                      >
+                        <path d="M0,0 L8,4 L0,8 Z" fill="#38BDF8" />
+                      </marker>
+                      <marker
+                        id="plan-arrow-parent"
+                        markerWidth="8"
+                        markerHeight="8"
+                        refX="7"
+                        refY="4"
+                        orient="auto"
+                      >
+                        <path d="M0,0 L8,4 L0,8 Z" fill="#64748B" />
+                      </marker>
+                    </defs>
+                    {boardEdges.map((edge) => {
+                      const src = filteredScreens.find((s) => s.id === edge.source);
+                      const tgt = filteredScreens.find((s) => s.id === edge.target);
+                      if (!src || !tgt) return null;
+                      const x1 = src.position.x + 190;
+                      const y1 = src.position.y + 62;
+                      const x2 = tgt.position.x;
+                      const y2 = tgt.position.y + 62;
+                      const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+                      const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+                      const isFlow = edge.kind === 'flow';
+                      const isSelected =
+                        isFlow &&
+                        selectedEdge?.sourceId === edge.source &&
+                        selectedEdge.linkId === edge.linkId;
+                      const stroke =
+                        edge.kind === 'flow'
+                          ? isSelected
+                            ? '#7DD3FC'
+                            : '#38BDF8'
+                          : edge.kind === 'action'
+                            ? '#F97316'
+                            : '#64748B';
+                      const marker =
+                        edge.kind === 'flow'
+                          ? 'url(#plan-arrow-flow)'
+                          : edge.kind === 'action'
+                            ? 'url(#plan-arrow)'
+                            : 'url(#plan-arrow-parent)';
+                      const midX = (x1 + x2) / 2;
+                      const midY = (y1 + y2) / 2;
+                      return (
+                        <g key={edge.id}>
+                          {isFlow && edge.linkId && (
+                            <path
+                              d={d}
+                              fill="none"
+                              stroke="transparent"
+                              strokeWidth={14}
+                              className="pointer-events-auto cursor-pointer"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setSelectedEdge({
+                                  sourceId: edge.source,
+                                  linkId: edge.linkId!,
+                                });
+                              }}
+                            />
+                          )}
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={stroke}
+                            strokeWidth={isSelected ? 3 : edge.kind === 'parent' ? 1.5 : 2}
+                            strokeDasharray={edge.kind === 'parent' ? '4 4' : undefined}
+                            markerEnd={marker}
+                          />
+                          {edge.label && (
+                            <g
+                              transform={`translate(${midX}, ${midY})`}
+                              className={isFlow ? 'pointer-events-auto cursor-pointer' : undefined}
+                              onClick={
+                                isFlow && edge.linkId
+                                  ? (ev) => {
+                                      ev.stopPropagation();
+                                      setSelectedEdge({
+                                        sourceId: edge.source,
+                                        linkId: edge.linkId!,
+                                      });
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <rect
+                                x={-Math.max(24, edge.label.length * 3.5 + 8)}
+                                y={-9}
+                                width={Math.max(48, edge.label.length * 7 + 16)}
+                                height={18}
+                                rx={9}
+                                fill="#0f172a"
+                                stroke={stroke}
+                                strokeWidth={1}
+                              />
+                              <text
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                fill="#e2e8f0"
+                                fontSize={9.5}
+                                fontFamily="ui-sans-serif, system-ui, sans-serif"
+                              >
+                                {edge.label.length > 22
+                                  ? `${edge.label.slice(0, 21)}…`
+                                  : edge.label}
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+
+                    {/* Live wire preview when dragging connector */}
+                    {wireDrag && (() => {
+                      const src = filteredScreens.find((s) => s.id === wireDrag.sourceId);
+                      if (!src) return null;
+                      const x1 = src.position.x + 190;
+                      const y1 = src.position.y + 62;
+                      const x2 = wireDrag.curX;
+                      const y2 = wireDrag.curY;
+                      const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
+                      return (
+                        <path
+                          d={`M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`}
+                          fill="none"
+                          stroke="#38BDF8"
+                          strokeWidth={2.5}
+                          strokeDasharray="6 4"
+                          markerEnd="url(#plan-arrow-flow)"
+                        />
+                      );
+                    })()}
+                  </svg>
+
+                  {filteredScreens.map((s) => {
+                    const primary = getPrimaryAsset(s);
+                    const thumb = primary
+                      ? primary.dataUrl && isSafeAssetUrl(primary.dataUrl)
+                        ? primary.dataUrl
+                        : primary.externalUrl && isSafeAssetUrl(primary.externalUrl)
+                          ? primary.externalUrl
+                          : null
+                      : null;
+                    const active = currentScreen?.id === s.id;
+                    const isDropTarget = hoverTargetId === s.id;
+                    const pinCount = countScreenAnnotations(s);
+                    return (
+                      <div
+                        key={s.id}
+                        data-board-screen-id={s.id}
+                        style={{ left: s.position.x, top: s.position.y, width: 190 }}
+                        onPointerDown={(e) => {
+                          if (!e.isPrimary || e.button !== 0) return;
+                          const target = e.target as HTMLElement;
+                          if (target.closest('[data-connector-handle], [data-card-action]')) {
+                            return;
+                          }
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          setSelectedId(s.id);
+                          setActiveAssetId(null);
+                          setSelectedPinId(null);
+                          setSelectedEdge(null);
+                          setDragCard({
+                            id: s.id,
+                            pointerId: e.pointerId,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            origX: s.position.x,
+                            origY: s.position.y,
+                          });
+                        }}
+                        className={`group absolute rounded-lg border bg-surface-container p-2 cursor-grab active:cursor-grabbing select-none shadow-md transition-colors ${
+                          isDropTarget
+                            ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/50 shadow-[0_0_20px_-4px_rgba(56,189,248,0.6)]'
+                            : active
+                              ? 'border-primary shadow-[0_0_16px_-4px_rgba(249,115,22,0.5)]'
+                              : 'border-outline hover:border-outline-variant'
+                        }`}
+                      >
+                        {/* Left target port (visible while wiring) */}
+                        {wireDrag && wireDrag.sourceId !== s.id && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -left-2 top-[56px] w-3.5 h-3.5 rounded-full border-2 border-surface-container transition-transform ${
+                              isDropTarget ? 'bg-[#38BDF8] scale-125' : 'bg-[#38BDF8]/60'
+                            }`}
+                          />
+                        )}
+
+                        {/* Right connector handle (Figma Prototype style) */}
+                        <button
+                          type="button"
+                          data-connector-handle="true"
+                          title="Tarik untuk menyambungkan ke screen lain"
+                          aria-label={`Sambungkan ${s.title} ke screen lain`}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            if (!e.isPrimary || e.button !== 0) return;
+                            const pt = clientToBoardCoords(e.clientX, e.clientY);
+                            setWireDrag({
+                              sourceId: s.id,
+                              pointerId: e.pointerId,
+                              curX: pt.x,
+                              curY: pt.y,
+                            });
+                          }}
+                          className="absolute -right-2.5 top-[55px] w-4 h-4 rounded-full bg-[#38BDF8] border-2 border-surface-container text-slate-950 flex items-center justify-center shadow hover:scale-125 transition-transform cursor-crosshair z-10"
+                        >
+                          <Plus className="w-2.5 h-2.5 stroke-[3]" aria-hidden="true" />
+                        </button>
+
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span
+                            className={`px-1 py-0.5 rounded border font-code text-[9px] ${TYPE_BADGE[s.type]}`}
+                          >
+                            {SCREEN_TYPE_LABELS[s.type]}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {s.figmaFrameUrl && (
+                              <a
+                                data-card-action="true"
+                                href={s.figmaFrameUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={
+                                  s.figmaNodeId
+                                    ? `Buka di Figma (${s.figmaNodeId})`
+                                    : 'Buka di Figma'
+                                }
+                                onClick={(ev) => ev.stopPropagation()}
+                                className="inline-flex items-center justify-center w-4 h-4 rounded bg-surface-container-highest border border-outline-variant text-[#7DD3FC] hover:border-[#38BDF8]"
+                              >
+                                <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                              </a>
+                            )}
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full border font-label text-[9px] ${STATUS_BADGE[s.status]}`}
+                            >
+                              {SCREEN_STATUS_LABELS[s.status]}
+                            </span>
+                          </div>
+                        </div>
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={s.title}
+                            loading="lazy"
+                            className="w-full h-20 object-cover rounded bg-surface-container-low border border-outline mb-1.5 pointer-events-none"
+                          />
+                        ) : (
+                          <div className="w-full h-16 rounded bg-surface-container-low border border-dashed border-outline flex items-center justify-center mb-1.5">
+                            <ImageIcon className="w-4 h-4 text-on-surface-variant/50" />
+                          </div>
+                        )}
+                        <p className="font-title text-[12px] text-on-surface truncate">
+                          {s.title}
+                        </p>
+                        <div className="flex items-center justify-between text-[10px] text-on-surface-variant mt-0.5">
+                          <span className="font-code truncate">
+                            {s.figmaNodeId || s.route || s.triggerLabel || s.module}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-primary shrink-0">
+                            <MapPin className="w-2.5 h-2.5" />
+                            {pinCount}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Selected flow edge editor bar */}
+            {activeFlowLink && (
+              <div className="shrink-0 flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-md bg-surface-container-high border border-[#38BDF8]/50 text-[11px]">
+                <span className="font-label text-[#7DD3FC] shrink-0">
+                  {activeFlowLink.src.title} → {activeFlowLink.tgt?.title ?? 'Screen'}
+                </span>
+                <input
+                  type="text"
+                  value={activeFlowLink.link.label ?? ''}
+                  onChange={(e) =>
+                    updateFlowLinkLabel(
+                      activeFlowLink.src.id,
+                      activeFlowLink.link.id,
+                      e.target.value,
+                    )
+                  }
+                  placeholder="Label aksi (mis. Klik Lanjut)..."
+                  className="flex-1 min-w-[140px] rounded bg-surface-container border border-outline px-2 py-0.5 text-[11px] text-on-surface"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    removeFlowLink(activeFlowLink.src.id, activeFlowLink.link.id)
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-error/20 border border-error/40 text-error hover:bg-error/30 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  <span>Hapus</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Tutup editor koneksi"
+                  onClick={() => setSelectedEdge(null)}
+                  className="p-0.5 text-on-surface-variant hover:text-on-surface cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

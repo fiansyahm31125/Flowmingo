@@ -1985,6 +1985,173 @@ fn execute_tool(name: &str, args: &Value, state: &mut Value) -> ToolResult {
             }
             read_ok(json!({ "total": items.len(), "comparisons": items }))
         }
+        "list_screen_flows" => {
+            let mod_filter = arg_str(args, "module").map(str::to_lowercase);
+            let mut nodes: Vec<Value> = Vec::new();
+            let mut edges: Vec<Value> = Vec::new();
+            for scr in state["screens"].as_array().into_iter().flatten() {
+                if let Some(ref mf) = mod_filter {
+                    let m = scr["module"].as_str().unwrap_or("").to_lowercase();
+                    if !m.contains(mf) {
+                        continue;
+                    }
+                }
+                let sid = scr["id"].as_str().unwrap_or("").to_string();
+                if let Some(pid) = scr["parentScreenId"].as_str().filter(|p| !p.is_empty()) {
+                    edges.push(json!({
+                        "source": pid,
+                        "target": sid,
+                        "kind": "parent",
+                        "label": scr["triggerLabel"],
+                    }));
+                }
+                let links = scr["flowLinks"].as_array().cloned().unwrap_or_default();
+                for link in &links {
+                    if let Some(tid) = link["targetScreenId"].as_str().filter(|t| !t.is_empty()) {
+                        edges.push(json!({
+                            "id": link["id"],
+                            "source": sid,
+                            "target": tid,
+                            "kind": "flow",
+                            "label": link["label"],
+                        }));
+                    }
+                }
+                nodes.push(json!({
+                    "id": scr["id"],
+                    "slug": scr["slug"],
+                    "title": scr["title"],
+                    "module": scr["module"],
+                    "type": scr["type"],
+                    "status": scr["status"],
+                    "parentScreenId": scr["parentScreenId"],
+                    "figmaFrameUrl": scr["figmaFrameUrl"],
+                    "figmaNodeId": scr["figmaNodeId"],
+                    "position": scr["position"],
+                    "flowLinks": links,
+                }));
+            }
+            read_ok(json!({
+                "totalScreens": nodes.len(),
+                "totalEdges": edges.len(),
+                "screens": nodes,
+                "edges": edges
+            }))
+        }
+        "upsert_screen_flow" => {
+            let src_ref = arg_str(args, "sourceScreenId")
+                .ok_or("Parameter 'sourceScreenId' wajib diisi.")?;
+            let tgt_ref = arg_str(args, "targetScreenId")
+                .ok_or("Parameter 'targetScreenId' wajib diisi.")?;
+            let screens = state["screens"]
+                .as_array()
+                .ok_or("Belum ada daftar screen di workspace.")?;
+            let src_idx = screens
+                .iter()
+                .position(|x| x["id"].as_str() == Some(src_ref) || x["slug"].as_str() == Some(src_ref))
+                .ok_or_else(|| format!("Screen asal '{src_ref}' tidak ditemukan."))?;
+            let tgt_id = screens
+                .iter()
+                .find(|x| x["id"].as_str() == Some(tgt_ref) || x["slug"].as_str() == Some(tgt_ref))
+                .and_then(|x| x["id"].as_str())
+                .map(str::to_string)
+                .ok_or_else(|| format!("Screen tujuan '{tgt_ref}' tidak ditemukan."))?;
+            let src_id = screens[src_idx]["id"].as_str().unwrap_or("").to_string();
+            let src_title = screens[src_idx]["title"].as_str().unwrap_or("").to_string();
+            if src_id == tgt_id {
+                return Err("Screen asal dan tujuan tidak boleh sama.".to_string());
+            }
+            let label = args["label"].as_str().map(|s| s.trim().to_string());
+            let now = now_iso_stamp();
+            let arr = state["screens"][src_idx]
+                .as_object_mut()
+                .ok_or("Format screen tidak valid.")?;
+            let links = arr
+                .entry("flowLinks")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or("Format flowLinks tidak valid.")?;
+            let (link_val, updated) = if let Some(ex) = links
+                .iter_mut()
+                .find(|l| l["targetScreenId"].as_str() == Some(tgt_id.as_str()))
+            {
+                if let Some(lbl) = label {
+                    ex["label"] = json!(lbl);
+                }
+                (ex.clone(), true)
+            } else {
+                let id = new_item_id("flw");
+                let created = json!({
+                    "id": id,
+                    "targetScreenId": tgt_id,
+                    "label": label.unwrap_or_default()
+                });
+                links.push(created.clone());
+                (created, false)
+            };
+            arr.insert("updatedAt".to_string(), json!(now));
+            append_mcp_log(
+                state,
+                "upsert_screen_flow",
+                format!("Flow '{}' -> '{}' {}", src_title, tgt_id, if updated { "diperbarui" } else { "dibuat" }),
+            );
+            Ok((
+                json!({
+                    "sourceScreenId": src_id,
+                    "targetScreenId": tgt_id,
+                    "link": link_val,
+                    "updated": updated
+                }),
+                true,
+            ))
+        }
+        "remove_screen_flow" => {
+            let src_ref = arg_str(args, "sourceScreenId")
+                .ok_or("Parameter 'sourceScreenId' wajib diisi.")?;
+            let tgt_ref = arg_str(args, "targetScreenId")
+                .ok_or("Parameter 'targetScreenId' wajib diisi.")?;
+            let screens = state["screens"]
+                .as_array()
+                .ok_or("Belum ada daftar screen di workspace.")?;
+            let src_idx = screens
+                .iter()
+                .position(|x| x["id"].as_str() == Some(src_ref) || x["slug"].as_str() == Some(src_ref))
+                .ok_or_else(|| format!("Screen asal '{src_ref}' tidak ditemukan."))?;
+            let tgt_id = screens
+                .iter()
+                .find(|x| x["id"].as_str() == Some(tgt_ref) || x["slug"].as_str() == Some(tgt_ref))
+                .and_then(|x| x["id"].as_str())
+                .unwrap_or(tgt_ref)
+                .to_string();
+            let src_id = screens[src_idx]["id"].as_str().unwrap_or("").to_string();
+            let now = now_iso_stamp();
+            let mut removed = 0usize;
+            if let Some(obj) = state["screens"][src_idx].as_object_mut() {
+                if let Some(links) = obj.get_mut("flowLinks").and_then(Value::as_array_mut) {
+                    let before = links.len();
+                    links.retain(|l| l["targetScreenId"].as_str() != Some(tgt_id.as_str()));
+                    removed = before.saturating_sub(links.len());
+                }
+                if removed > 0 {
+                    obj.insert("updatedAt".to_string(), json!(now));
+                }
+            }
+            if removed > 0 {
+                append_mcp_log(
+                    state,
+                    "remove_screen_flow",
+                    format!("Flow '{}' -> '{}' dihapus", src_id, tgt_id),
+                );
+            }
+            Ok((
+                json!({
+                    "sourceScreenId": src_id,
+                    "targetScreenId": tgt_id,
+                    "removed": removed
+                }),
+                removed > 0,
+            ))
+        }
         "clear_mcp_logs" => {
             let cleared = state["mcpLogs"].as_array().map_or(0, Vec::len);
             state["mcpLogs"] = json!([]);

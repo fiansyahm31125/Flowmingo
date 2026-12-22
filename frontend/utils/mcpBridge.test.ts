@@ -174,4 +174,41 @@ describe('flowmingo-mcp stdio bridge', () => {
     expect(needsFix.total).toBe(1);
     expect(needsFix.comparisons[0].assetId).toBe('ast_2');
   });
+
+  it('connects, lists, updates, and removes Flow Board screen links via MCP', () => {
+    const state: Json = {
+      screens: [
+        { id: 'scr_1', slug: 'onboard', title: 'Onboard', module: 'Auth', figmaFrameUrl: 'https://www.figma.com/design/abc/App?node-id=1-2', figmaNodeId: '1:2', position: { x: 40, y: 40 } },
+        { id: 'scr_2', slug: 'settings', title: 'Settings', module: 'Auth', position: { x: 300, y: 40 } },
+      ],
+    };
+
+    const created = call(state, 'upsert_screen_flow', {
+      sourceScreenId: 'onboard',
+      targetScreenId: 'settings',
+      label: 'Klik Lanjut',
+    }).structuredContent;
+    expect(created.updated).toBe(false);
+    expect(created.link.label).toBe('Klik Lanjut');
+
+    const updated = call(state, 'upsert_screen_flow', {
+      sourceScreenId: 'scr_1',
+      targetScreenId: 'scr_2',
+      label: 'Simpan & Lanjut',
+    }).structuredContent;
+    expect(updated.updated).toBe(true);
+    expect(updated.link.label).toBe('Simpan & Lanjut');
+
+    const listedFlow = call(state, 'list_screen_flows').structuredContent;
+    expect(listedFlow.totalScreens).toBe(2);
+    expect(listedFlow.totalEdges).toBe(1);
+    expect(listedFlow.screens[0].figmaNodeId).toBe('1:2');
+
+    const removed = call(state, 'remove_screen_flow', {
+      sourceScreenId: 'scr_1',
+      targetScreenId: 'scr_2',
+    }).structuredContent;
+    expect(removed.removed).toBe(1);
+    expect(call(state, 'list_screen_flows').structuredContent.totalEdges).toBe(0);
+  });
 });
