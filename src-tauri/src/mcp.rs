@@ -12,7 +12,7 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const DEFAULT_MCP_PORT: u16 = 4319;
 pub const MAX_MCP_PORT: u16 = 4329;
@@ -2487,6 +2487,9 @@ fn handle_client(mut stream: TcpStream, shared: &Arc<McpSharedState>, app: &AppH
             if let Some(snapshot) = snapshot_opt {
                 let _ = app.emit(WORKSPACE_UPDATED_EVENT, snapshot);
             }
+            if let Some(web_mgr) = app.try_state::<Arc<crate::web_mode::WebModeManager>>() {
+                web_mgr.notify_workspace_changed();
+            }
         }
 
         if let Some(resp) = resp_opt {
@@ -2502,6 +2505,52 @@ fn handle_client(mut stream: TcpStream, shared: &Arc<McpSharedState>, app: &AppH
 }
 
 pub fn start_mcp_server(shared: Arc<McpSharedState>, app: AppHandle) {
+    // Watch flowmingo_state.json for external writes (e.g. stdio flowmingo-mcp.mjs)
+    // so both Desktop and Web Mode update instantly without pressing F5.
+    {
+        let watch_shared = Arc::clone(&shared);
+        let watch_app = app.clone();
+        std::thread::spawn(move || {
+            let mut last_mtime = std::fs::metadata(&watch_shared.primary_path)
+                .and_then(|m| m.modified())
+                .ok();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let cur_mtime = std::fs::metadata(&watch_shared.primary_path)
+                    .and_then(|m| m.modified())
+                    .ok();
+                if cur_mtime.is_none() || cur_mtime == last_mtime {
+                    continue;
+                }
+                last_mtime = cur_mtime;
+                let Ok(bytes) = std::fs::read(&watch_shared.primary_path) else {
+                    continue;
+                };
+                let Ok(raw_val) = serde_json::from_slice::<Value>(&bytes) else {
+                    continue;
+                };
+                let normalized = normalize_workspace_state(raw_val);
+                let changed_snapshot = {
+                    let mut guard = watch_shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if *guard == normalized {
+                        None
+                    } else {
+                        *guard = normalized.clone();
+                        Some(normalized)
+                    }
+                };
+                if let Some(snapshot) = changed_snapshot {
+                    let _ = watch_app.emit(WORKSPACE_UPDATED_EVENT, snapshot);
+                    if let Some(web_mgr) =
+                        watch_app.try_state::<Arc<crate::web_mode::WebModeManager>>()
+                    {
+                        web_mgr.notify_workspace_changed();
+                    }
+                }
+            }
+        });
+    }
+
     std::thread::spawn(move || {
         let mut listener_opt = None;
         let mut bound_port = DEFAULT_MCP_PORT;

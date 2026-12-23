@@ -22,6 +22,27 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.42',
+    title: 'Sinkronisasi Real-Time MCP Tanpa Refresh (Desktop & Web Mode)',
+    date: '2026-12-23',
+    summary:
+      'Memperbaiki masalah data Wiki/Fitur/Skills di Flowmingo (terutama Web Mode) yang masih menampilkan cache lama setelah perubahan masuk lewat MCP sehingga tidak perlu lagi menekan F5.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Server MCP kini memanggil notify_workspace_changed() setiap kali ada perubahan data agar seluruh tab Web Mode langsung menerima pembaruan secara real-time via SSE.',
+      },
+      {
+        category: 'fixed',
+        text: 'Memperbaiki race condition EventSource pada Web Mode (subscribeWorkspaceUpdates) dan menambahkan auto-refresh saat tab aktif kembali (visibilitychange) atau koneksi SSE terhubung ulang.',
+      },
+      {
+        category: 'new',
+        text: 'Watcher file flowmingo_state.json di background agar perubahan dari bridge MCP stdio eksternal ikut langsung tampil di Desktop maupun Web Mode tanpa cache.',
+      },
+    ],
+  },
+  {
     version: '0.1.41',
     title: 'Drag & Resize Hotspot, Pixel Diff, Auto-Layout Flow Board & Toggle Web Mode di Tray',
     date: '2026-12-23',

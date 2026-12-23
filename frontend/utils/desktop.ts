@@ -235,12 +235,13 @@ export function subscribeWorkspaceUpdates(
   onUpdate: (next: FlowmingoWorkspaceState) => void,
 ): () => void {
   if (!isDesktopRuntime()) {
-    if (!webMirrorDetected || typeof EventSource === 'undefined') {
+    if (typeof EventSource === 'undefined') {
       return () => {};
     }
     let disposed = false;
-    const source = new EventSource('/api/events');
-    const onWorkspace = () => {
+    let source: EventSource | null = null;
+
+    const refreshFromServer = () => {
       if (disposed) return;
       void fetch('/api/state', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
@@ -251,11 +252,41 @@ export function subscribeWorkspaceUpdates(
         })
         .catch(() => {});
     };
-    source.addEventListener('workspace', onWorkspace);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshFromServer();
+      }
+    };
+
+    const connectSse = () => {
+      if (disposed || source) return;
+      source = new EventSource('/api/events');
+      source.addEventListener('workspace', refreshFromServer);
+      source.addEventListener('open', () => {
+        refreshFromServer();
+      });
+      document.addEventListener('visibilitychange', onVisibility);
+    };
+
+    if (webMirrorDetected) {
+      connectSse();
+    } else {
+      void detectWebMirrorHealth().then((ok) => {
+        if (!disposed && ok) {
+          connectSse();
+        }
+      });
+    }
+
     return () => {
       disposed = true;
-      source.removeEventListener('workspace', onWorkspace);
-      source.close();
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (source) {
+        source.removeEventListener('workspace', refreshFromServer);
+        source.close();
+        source = null;
+      }
     };
   }
   let unlistenFn: (() => void) | null = null;
