@@ -1031,8 +1031,7 @@ fn main() {
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
-            let tray = tray_builder.build(app)?;
-            app.manage(tray);
+            let _tray = tray_builder.build(app)?;
 
             if let Some(main_win) = app.get_webview_window("main") {
                 let bounds_file = app.path().app_data_dir()?.join("window-bounds-v1.json");

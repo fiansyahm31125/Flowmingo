@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.39',
+    title: 'Perbaikan Close-to-Tray & Build Cross-Platform',
+    date: '2026-12-23',
+    summary:
+      'Memperbaiki error kompilasi Rust pada v0.1.38 (app.manage(tray)) sekaligus mempertahankan perbaikan tombol × agar Flowmingo tetap hidup di system tray.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Menghapus app.manage(tray) karena TrayIcon tidak Send/Sync di Tauri v2 dan sudah dikelola internal oleh AppHandle.',
+      },
+      {
+        category: 'fixed',
+        text: 'Mempertahankan command hide_to_tray dan guard RunEvent::ExitRequested agar tombol × selalu menyembunyikan Flowmingo ke background.',
+      },
+    ],
+  },
+  {
     version: '0.1.38',
     title: 'Perbaikan Close-to-Tray agar Tidak Ikut Keluar dari Background',
     date: '2026-12-23',
