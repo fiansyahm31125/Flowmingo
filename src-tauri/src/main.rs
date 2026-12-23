@@ -928,8 +928,21 @@ fn export_skill_to_dir(
     Ok(dest.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+        set_webview_low_memory(&win, true);
+    }
+    Ok(())
+}
+
 fn main() {
-    tauri::Builder::default()
+    let quitting = Arc::new(AtomicBool::new(false));
+    let quitting_setup = Arc::clone(&quitting);
+    let quitting_run = Arc::clone(&quitting);
+
+    let app = tauri::Builder::default()
         .manage(drive::GoogleLogin::default())
         .manage(drive::CloudWorkspace::default())
         .manage(drive::DriveWrites::default())
@@ -960,7 +973,7 @@ fn main() {
             });
             app.manage(web_mode_mgr);
 
-            let quitting = Arc::new(AtomicBool::new(false));
+            let quitting = Arc::clone(&quitting_setup);
             let quitting_tray = Arc::clone(&quitting);
 
             // System Tray: keeps MCP & Web Mode running in background like Komodoro.
@@ -1018,7 +1031,8 @@ fn main() {
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
-            let _ = tray_builder.build(app)?;
+            let tray = tray_builder.build(app)?;
+            app.manage(tray);
 
             if let Some(main_win) = app.get_webview_window("main") {
                 let bounds_file = app.path().app_data_dir()?.join("window-bounds-v1.json");
@@ -1100,6 +1114,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            hide_to_tray,
             load_state,
             save_state,
             backup_before_update,
@@ -1133,8 +1148,16 @@ fn main() {
             web_mode::set_web_mode,
             web_mode::open_web_mode_url
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Flowmingo");
+        .build(tauri::generate_context!())
+        .expect("error while building Flowmingo");
+
+    app.run(move |_app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() && !quitting_run.load(Ordering::SeqCst) {
+                api.prevent_exit();
+            }
+        }
+    });
 }
 
 #[cfg(test)]

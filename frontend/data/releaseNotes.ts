@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.38',
+    title: 'Perbaikan Close-to-Tray agar Tidak Ikut Keluar dari Background',
+    date: '2026-12-23',
+    summary:
+      'Memperbaiki masalah tombol × yang masih menutup Flowmingo sepenuhnya saat disembunyikan ke system tray.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Tombol × pada titlebar kini memanggil command hide_to_tray langsung sehingga jendela disembunyikan ke tray tanpa memicu penutupan aplikasi.',
+      },
+      {
+        category: 'fixed',
+        text: 'Menambahkan guard RunEvent::ExitRequested dan menyimpan instance TrayIcon agar proses background MCP & Web Mode tetap hidup sampai pengguna memilih Keluar Sepenuhnya dari menu tray.',
+      },
+    ],
+  },
+  {
     version: '0.1.37',
     title: 'Mode Background & System Tray ala Komodoro',
     date: '2026-12-23',

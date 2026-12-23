@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isDesktopRuntime } from '../utils/desktop';
 
@@ -20,9 +21,19 @@ function safeToggleMaximize() {
 
 function safeClose() {
   try {
-    void getCurrentWindow().close().catch(() => {});
+    void invoke('hide_to_tray').catch(() => {
+      try {
+        void getCurrentWindow().close().catch(() => {});
+      } catch {
+        // Ignore when native Tauri window bridge is mocked in browser tests
+      }
+    });
   } catch {
-    // Ignore when native Tauri window bridge is mocked in browser tests
+    try {
+      void getCurrentWindow().close().catch(() => {});
+    } catch {
+      // Ignore when native Tauri window bridge is mocked in browser tests
+    }
   }
 }
 
