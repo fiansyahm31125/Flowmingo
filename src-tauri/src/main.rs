@@ -986,10 +986,20 @@ fn main() {
                 true,
                 None::<&str>,
             )?;
+            let toggle_web_item = MenuItem::with_id(
+                app,
+                "toggle_web",
+                "Mulai / Hentikan Web Mode",
+                true,
+                None::<&str>,
+            )?;
             let sep_item = PredefinedMenuItem::separator(app)?;
             let quit_item =
                 MenuItem::with_id(app, "quit", "Keluar Sepenuhnya", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&open_item, &web_item, &sep_item, &quit_item])?;
+            let tray_menu = Menu::with_items(
+                app,
+                &[&open_item, &web_item, &toggle_web_item, &sep_item, &quit_item],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&tray_menu)
@@ -1008,6 +1018,25 @@ fn main() {
                                 };
                                 if let Some(target) = url {
                                     let _ = browser::open_url(&target);
+                                }
+                            });
+                        }
+                    }
+                    "toggle_web" => {
+                        if let Some(mgr) = app_handle.try_state::<Arc<web_mode::WebModeManager>>() {
+                            let mgr = Arc::clone(mgr.inner());
+                            let handle = app_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let active = mgr.status().await.enabled;
+                                let next_tip = if active {
+                                    let _ = mgr.stop().await;
+                                    "Flowmingo — MCP aktif · Web Mode OFF"
+                                } else {
+                                    let _ = mgr.start().await;
+                                    "Flowmingo — MCP aktif · Web Mode ON"
+                                };
+                                if let Some(tray) = handle.tray_by_id("main-tray") {
+                                    let _ = tray.set_tooltip(Some(next_tip));
                                 }
                             });
                         }

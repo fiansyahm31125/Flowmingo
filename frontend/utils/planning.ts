@@ -701,6 +701,108 @@ export function formatPlanningSpecMarkdown(
   return lines.join('\n');
 }
 
+export function computePixelDiffCanvasDataUrl(
+  beforeSrc: string,
+  afterSrc: string,
+): Promise<string> {
+  return Promise.all([loadHtmlImage(beforeSrc), loadHtmlImage(afterSrc)]).then(
+    ([beforeImg, afterImg]) => {
+      const w = Math.min(960, Math.max(beforeImg.width || 640, afterImg.width || 640));
+      const h = Math.min(640, Math.max(beforeImg.height || 400, afterImg.height || 400));
+      const c1 = document.createElement('canvas');
+      const c2 = document.createElement('canvas');
+      const out = document.createElement('canvas');
+      c1.width = c2.width = out.width = w;
+      c1.height = c2.height = out.height = h;
+      const ctx1 = c1.getContext('2d');
+      const ctx2 = c2.getContext('2d');
+      const ctxOut = out.getContext('2d');
+      if (!ctx1 || !ctx2 || !ctxOut) {
+        throw new Error('Canvas tidak tersedia untuk mode Diff.');
+      }
+      ctx1.fillStyle = '#ffffff';
+      ctx1.fillRect(0, 0, w, h);
+      ctx2.fillStyle = '#ffffff';
+      ctx2.fillRect(0, 0, w, h);
+      ctx1.drawImage(beforeImg, 0, 0, w, h);
+      ctx2.drawImage(afterImg, 0, 0, w, h);
+      const d1 = ctx1.getImageData(0, 0, w, h).data;
+      const d2 = ctx2.getImageData(0, 0, w, h).data;
+      const outImg = ctxOut.createImageData(w, h);
+      const od = outImg.data;
+      for (let i = 0; i < d1.length; i += 4) {
+        const diff =
+          (Math.abs(d1[i] - d2[i]) +
+            Math.abs(d1[i + 1] - d2[i + 1]) +
+            Math.abs(d1[i + 2] - d2[i + 2])) /
+          3;
+        if (diff > 18) {
+          // Highlight differing pixels in vivid magenta/red
+          od[i] = 244;
+          od[i + 1] = 63;
+          od[i + 2] = 94;
+          od[i + 3] = Math.min(255, Math.round(120 + diff * 0.9));
+        } else {
+          // Dim matching background pixels to neutral slate grayscale
+          const lum = Math.round((d1[i] * 0.3 + d1[i + 1] * 0.59 + d1[i + 2] * 0.11) * 0.45);
+          od[i] = lum;
+          od[i + 1] = lum;
+          od[i + 2] = lum + 12;
+          od[i + 3] = 255;
+        }
+      }
+      ctxOut.putImageData(outImg, 0, 0);
+      return out.toDataURL('image/png');
+    },
+  );
+}
+
+export function autoLayoutFlowBoard(screens: ScreenItem[]): ScreenItem[] {
+  if (screens.length === 0) return screens;
+  const colW = 240;
+  const rowH = 195;
+  const startX = 40;
+  const startY = 40;
+  const colsPerRow = 4;
+
+  // Group screens by normalized module path, preserving first-seen order
+  const groups = new Map<string, ScreenItem[]>();
+  for (const s of screens) {
+    const key = normalizeFolderPath(s.module) || 'Umum';
+    const list = groups.get(key) ?? [];
+    list.push(s);
+    groups.set(key, list);
+  }
+
+  const posMap = new Map<string, { x: number; y: number }>();
+  let cursorY = startY;
+  for (const list of groups.values()) {
+    // Place root screens first within each group
+    const sorted = [...list].sort((a, b) => {
+      const aRoot = a.parentScreenId ? 1 : 0;
+      const bRoot = b.parentScreenId ? 1 : 0;
+      if (aRoot !== bRoot) return aRoot - bRoot;
+      return a.title.localeCompare(b.title);
+    });
+    sorted.forEach((s, idx) => {
+      const col = idx % colsPerRow;
+      const row = Math.floor(idx / colsPerRow);
+      posMap.set(s.id, {
+        x: startX + col * colW,
+        y: cursorY + row * rowH,
+      });
+    });
+    const rowsUsed = Math.max(1, Math.ceil(sorted.length / colsPerRow));
+    cursorY += rowsUsed * rowH + 40;
+  }
+
+  const now = new Date().toISOString();
+  return screens.map((s) => {
+    const pos = posMap.get(s.id);
+    return pos ? { ...s, position: pos, updatedAt: now } : s;
+  });
+}
+
 export function getSimilarityMeta(score: number): {
   label: string;
   barClass: string;

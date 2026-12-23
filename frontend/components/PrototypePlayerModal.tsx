@@ -63,6 +63,18 @@ export function PrototypePlayerModal({
     curX: number;
     curY: number;
   } | null>(null);
+  // Drag/resize existing hotspot box in editMode
+  const [hotspotDrag, setHotspotDrag] = useState<{
+    id: string;
+    mode: 'move' | 'resize';
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
 
   // Hand-pan viewport state when zoomed & not in edit mode
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -245,12 +257,31 @@ export function PrototypePlayerModal({
   }
 
   function onImagePointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (hotspotDrag && hotspotDrag.pointerId === e.pointerId && currentScreen) {
+      const pt = clientToImagePercent(e.clientX, e.clientY);
+      const dx = pt.x - hotspotDrag.startX;
+      const dy = pt.y - hotspotDrag.startY;
+      if (hotspotDrag.mode === 'move') {
+        const nextX = clampPercent(Math.min(100 - hotspotDrag.origW, Math.max(0, hotspotDrag.origX + dx)));
+        const nextY = clampPercent(Math.min(100 - hotspotDrag.origH, Math.max(0, hotspotDrag.origY + dy)));
+        updateHotspot(hotspotDrag.id, { x: nextX, y: nextY });
+      } else {
+        const nextW = Math.max(3, Math.min(100 - hotspotDrag.origX, Math.round((hotspotDrag.origW + dx) * 10) / 10));
+        const nextH = Math.max(3, Math.min(100 - hotspotDrag.origY, Math.round((hotspotDrag.origH + dy) * 10) / 10));
+        updateHotspot(hotspotDrag.id, { width: nextW, height: nextH });
+      }
+      return;
+    }
     if (!drawBox || drawBox.pointerId !== e.pointerId) return;
     const pt = clientToImagePercent(e.clientX, e.clientY);
     setDrawBox((prev) => (prev ? { ...prev, curX: pt.x, curY: pt.y } : null));
   }
 
   function onImagePointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (hotspotDrag && hotspotDrag.pointerId === e.pointerId) {
+      setHotspotDrag(null);
+      return;
+    }
     if (!drawBox || drawBox.pointerId !== e.pointerId || !currentScreen) return;
     const x1 = Math.min(drawBox.startX, drawBox.curX);
     const y1 = Math.min(drawBox.startY, drawBox.curY);
@@ -537,11 +568,29 @@ export function PrototypePlayerModal({
                   data-hotspot-edit-box="true"
                   title={
                     editMode
-                      ? hs.label || `→ ${target?.title ?? 'Screen'}`
+                      ? `${hs.label || target?.title || 'Hotspot'} (seret untuk pindah, tarik pojok kanan bawah untuk ubah ukuran)`
                       : hs.label
                         ? `${hs.label} → ${target?.title ?? ''}`
                         : `→ ${target?.title ?? 'Screen'}`
                   }
+                  onPointerDown={(ev) => {
+                    if (!editMode || !ev.isPrimary || ev.button !== 0) return;
+                    ev.stopPropagation();
+                    const pt = clientToImagePercent(ev.clientX, ev.clientY);
+                    setSelectedHotspotId(hs.id);
+                    imageWrapRef.current?.setPointerCapture(ev.pointerId);
+                    setHotspotDrag({
+                      id: hs.id,
+                      mode: 'move',
+                      pointerId: ev.pointerId,
+                      startX: pt.x,
+                      startY: pt.y,
+                      origX: hs.x,
+                      origY: hs.y,
+                      origW: hs.width,
+                      origH: hs.height,
+                    });
+                  }}
                   onClick={(ev) => {
                     ev.stopPropagation();
                     if (editMode) {
@@ -556,7 +605,9 @@ export function PrototypePlayerModal({
                     width: `${hs.width}%`,
                     height: `${hs.height}%`,
                   }}
-                  className={`absolute rounded transition-all flex items-end justify-start p-0.5 cursor-pointer ${
+                  className={`absolute rounded transition-colors flex items-end justify-start p-0.5 ${
+                    editMode ? 'cursor-move' : 'cursor-pointer'
+                  } ${
                     isSelected
                       ? 'bg-[#38BDF8]/35 border-2 border-[#7DD3FC] ring-2 ring-[#38BDF8]/50'
                       : visible
@@ -565,9 +616,33 @@ export function PrototypePlayerModal({
                   }`}
                 >
                   {(editMode || visible) && hs.label && (
-                    <span className="px-1 py-0.2 rounded bg-slate-950/85 text-[#7DD3FC] font-label text-[9px] truncate max-w-full">
+                    <span className="px-1 py-0.2 rounded bg-slate-950/85 text-[#7DD3FC] font-label text-[9px] truncate max-w-full pointer-events-none">
                       {hs.label}
                     </span>
+                  )}
+                  {editMode && (
+                    <span
+                      aria-hidden="true"
+                      onPointerDown={(ev) => {
+                        if (!ev.isPrimary || ev.button !== 0) return;
+                        ev.stopPropagation();
+                        const pt = clientToImagePercent(ev.clientX, ev.clientY);
+                        setSelectedHotspotId(hs.id);
+                        imageWrapRef.current?.setPointerCapture(ev.pointerId);
+                        setHotspotDrag({
+                          id: hs.id,
+                          mode: 'resize',
+                          pointerId: ev.pointerId,
+                          startX: pt.x,
+                          startY: pt.y,
+                          origX: hs.x,
+                          origY: hs.y,
+                          origW: hs.width,
+                          origH: hs.height,
+                        });
+                      }}
+                      className="absolute -right-1.5 -bottom-1.5 w-3 h-3 rounded-sm bg-[#7DD3FC] border border-slate-950 cursor-nwse-resize"
+                    />
                   )}
                 </button>
               );

@@ -16,6 +16,7 @@ import { uploadComparisonImageToDrive } from '../utils/driveAuth';
 import { slugify } from '../utils/graph';
 import {
   computeImageSimilarityPercent,
+  computePixelDiffCanvasDataUrl,
   getAssetImageUrl,
   getSimilarityMeta,
   renderBeforeAfterCompositePng,
@@ -110,6 +111,9 @@ export function BeforeAfterComparisonModal({
   const [uploadingDrive, setUploadingDrive] = useState(false);
   const [copiedDrive, setCopiedDrive] = useState(false);
   const [calcBusy, setCalcBusy] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
+  const [diffUrl, setDiffUrl] = useState<string | null>(null);
+  const [diffBusy, setDiffBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -164,6 +168,27 @@ export function BeforeAfterComparisonModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asset.id, beforeSrc, afterSrc]);
+
+  async function toggleDiffMode() {
+    if (showDiff) {
+      setShowDiff(false);
+      return;
+    }
+    if (!beforeSrc || !afterSrc) return;
+    setDiffBusy(true);
+    setErrorMessage('');
+    try {
+      const url = await computePixelDiffCanvasDataUrl(beforeSrc, afterSrc);
+      setDiffUrl(url);
+      setShowDiff(true);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal membuat tampilan Pixel Diff.',
+      );
+    } finally {
+      setDiffBusy(false);
+    }
+  }
 
   async function handleDownload() {
     setDownloading(true);
@@ -316,6 +341,19 @@ export function BeforeAfterComparisonModal({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              disabled={diffBusy || !beforeSrc || !afterSrc}
+              onClick={() => void toggleDiffMode()}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-md border font-label text-label-sm cursor-pointer disabled:opacity-50 ${
+                showDiff
+                  ? 'bg-[#F43F5E]/20 border-[#F43F5E]/70 text-[#FDA4AF]'
+                  : 'bg-surface-container-high border-outline-variant text-on-surface hover:border-primary'
+              }`}
+            >
+              {diffBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              <span>{showDiff ? 'Tutup Diff' : 'Pixel Diff'}</span>
+            </button>
+            <button
+              type="button"
               disabled={downloading || (!beforeSrc && !afterSrc)}
               onClick={() => void handleDownload()}
               className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md bg-surface-container-high border border-outline-variant text-on-surface font-label text-label-sm hover:border-primary cursor-pointer disabled:opacity-50"
@@ -359,7 +397,31 @@ export function BeforeAfterComparisonModal({
           </div>
         </header>
 
-        {/* Body: Side-by-side zoomable panels */}
+        {/* Body: Side-by-side zoomable panels OR Pixel Diff view */}
+        {showDiff && diffUrl ? (
+          <div className="flex-1 min-h-0 flex flex-col p-4 sm:p-5 gap-2 overflow-hidden">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="font-code uppercase tracking-wide text-[#FDA4AF]">
+                PIXEL DIFF · Area merah/magenta menunjukkan perbedaan antara Figma & Hasil Kodingan
+              </span>
+              <span className="font-code text-on-surface-variant">
+                {score !== null ? `Kemiripan ${score.toFixed(1)}%` : ''}
+              </span>
+            </div>
+            <ZoomPanContainer
+              zoom={beforeZoom}
+              className="flow-scroll flex-1 min-h-0 rounded-lg border border-[#F43F5E]/40 bg-[#0B0F1A] overflow-auto p-2 flex items-start justify-center"
+            >
+              <img
+                src={diffUrl}
+                alt="Pixel Diff Before vs After"
+                draggable={false}
+                style={{ width: `${beforeZoom}%` }}
+                className="min-w-[60%] max-w-none h-auto block rounded pointer-events-none select-none"
+              />
+            </ZoomPanContainer>
+          </div>
+        ) : (
         <div className="flow-scroll flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* BEFORE Panel */}
           <div className="flex flex-col gap-2 min-w-0">
@@ -505,6 +567,7 @@ export function BeforeAfterComparisonModal({
             />
           </div>
         </div>
+        )}
 
         {/* Footer: Tingkat Kemiripan + Status */}
         <footer className="shrink-0 px-4 sm:px-5 py-3 border-t border-outline bg-surface-container-low flex flex-col gap-2">

@@ -61,6 +61,7 @@ import {
 } from '../utils/folders';
 import { slugify } from '../utils/graph';
 import {
+  autoLayoutFlowBoard,
   buildFeatureFromScreen,
   buildScreenTree,
   clampPercent,
@@ -1373,6 +1374,19 @@ export function PlanningPanel({
                   <Play className="w-3 h-3 fill-current" aria-hidden="true" />
                   <span>Play</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={screens.length === 0}
+                  title="Susun otomatis posisi kartu Flow Board per modul"
+                  onClick={() => {
+                    onChangeScreens(autoLayoutFlowBoard(screens));
+                    showMoveNotice('Posisi kartu Flow Board dirapikan otomatis per modul');
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:border-primary text-[10.5px] font-label cursor-pointer disabled:opacity-45"
+                >
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  <span>Rapikan</span>
+                </button>
                 <span className="font-code text-on-surface">
                   {boardEdges.length} koneksi
                 </span>
@@ -1724,14 +1738,24 @@ export function PlanningPanel({
                         <p className="font-title text-[12px] text-on-surface truncate">
                           {s.title}
                         </p>
-                        <div className="flex items-center justify-between text-[10px] text-on-surface-variant mt-0.5">
+                        <div className="flex items-center justify-between text-[10px] text-on-surface-variant mt-0.5 gap-1">
                           <span className="font-code truncate">
                             {s.figmaNodeId || s.route || s.triggerLabel || s.module}
                           </span>
-                          <span className="inline-flex items-center gap-0.5 text-primary shrink-0">
-                            <MapPin className="w-2.5 h-2.5" />
-                            {pinCount}
-                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {typeof primary?.similarityScore === 'number' && (
+                              <span
+                                title={`Tingkat kemiripan Figma vs Implementasi: ${primary.similarityScore.toFixed(1)}%`}
+                                className={`px-1 rounded font-code text-[9px] font-semibold ${getSimilarityMeta(primary.similarityScore).textClass}`}
+                              >
+                                {Math.round(primary.similarityScore)}%
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-0.5 text-primary">
+                              <MapPin className="w-2.5 h-2.5" />
+                              {pinCount}
+                            </span>
+                          </div>
                         </div>
                       </div>
                     );

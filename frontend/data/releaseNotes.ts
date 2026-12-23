@@ -22,6 +22,31 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.41',
+    title: 'Drag & Resize Hotspot, Pixel Diff, Auto-Layout Flow Board & Toggle Web Mode di Tray',
+    date: '2026-12-23',
+    summary:
+      'Meningkatkan Prototype Player, Before/After Comparison, Flow Board, dan kontrol System Tray agar alur desain-ke-kode jauh lebih cepat.',
+    items: [
+      {
+        category: 'new',
+        text: 'Drag & Resize Hotspot: di mode Atur Hotspot pada Prototype Player, kotak area klik kini bisa digeser dan diubah ukurannya langsung dari pojok kanan bawah.',
+      },
+      {
+        category: 'new',
+        text: 'Mode Pixel Diff di popup Before vs After Comparison: menyorot piksel yang berbeda antara desain Figma dan hasil kodingan dengan warna merah/magenta.',
+      },
+      {
+        category: 'new',
+        text: 'Tombol Rapikan (Auto-Layout) di Flow Board untuk menyusun ulang posisi kartu per modul secara otomatis, ditambah badge persentase kemiripan (%) langsung di kartu.',
+      },
+      {
+        category: 'new',
+        text: 'Menu Mulai / Hentikan Web Mode langsung dari klik kanan ikon System Tray dengan tooltip status dinamis.',
+      },
+    ],
+  },
+  {
     version: '0.1.40',
     title: 'Perbaikan Build Rust & Close-to-Tray',
     date: '2026-12-23',

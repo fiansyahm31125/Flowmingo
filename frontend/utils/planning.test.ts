@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ScreenItem } from '../types/flowmingo';
 import {
+  autoLayoutFlowBoard,
   buildFeatureFromScreen,
   buildScreenTree,
   clampPercent,
@@ -320,5 +321,20 @@ describe('planning helpers', () => {
     expect(nextB.parentScreenId).toBe('scr_a');
     expect(nextA.flowLinks).toHaveLength(1);
     expect(nextExt.flowLinks).toEqual([]);
+  });
+
+  it('auto-layouts Flow Board screens cleanly grouped by module without overlap', () => {
+    const s1 = makeScreen({ id: 's1', module: 'Auth', title: 'Login', position: { x: 0, y: 0 } });
+    const s2 = makeScreen({ id: 's2', module: 'Auth', title: 'Register', position: { x: 0, y: 0 } });
+    const s3 = makeScreen({ id: 's3', module: 'Home', title: 'Dashboard', position: { x: 0, y: 0 } });
+
+    const out = autoLayoutFlowBoard([s1, s2, s3]);
+    const p1 = out.find((s) => s.id === 's1')!.position;
+    const p2 = out.find((s) => s.id === 's2')!.position;
+    const p3 = out.find((s) => s.id === 's3')!.position;
+
+    expect(p1.y).toBe(p2.y);
+    expect(p2.x).toBeGreaterThan(p1.x);
+    expect(p3.y).toBeGreaterThan(p1.y);
   });
 });
