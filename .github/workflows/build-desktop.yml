@@ -6,8 +6,6 @@ on:
     types:
       - published
   push:
-    branches:
-      - main
     tags:
       - 'v*'
 
