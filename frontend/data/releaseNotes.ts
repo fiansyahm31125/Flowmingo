@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.43',
+    title: 'Cegah Echo-Save Timpa Data MCP & Auto-Reconnect SSE',
+    date: '2026-12-23',
+    summary:
+      'Menghilangkan risiko state lama dari UI menimpa perubahan MCP (echo-save) serta menambahkan auto-reconnect SSE dan refresh saat jendela/tab kembali fokus.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'State yang baru masuk dari MCP (atau load awal) tidak lagi dikirim balik (echo) oleh savePersistedState sehingga tidak pernah menimpa mutasi MCP terbaru.',
+      },
+      {
+        category: 'improved',
+        text: 'Koneksi SSE Web Mode kini otomatis menyambung ulang jika terputus dan langsung menyegarkan state terbaru saat jendela/tab kembali fokus.',
+      },
+    ],
+  },
+  {
     version: '0.1.42',
     title: 'Sinkronisasi Real-Time MCP Tanpa Refresh (Desktop & Web Mode)',
     date: '2026-12-23',

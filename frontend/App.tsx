@@ -174,6 +174,7 @@ export default function App({
       void loadPersistedState().then((loaded) => {
         if (!active) return;
         if (loaded) {
+          skipNextLocalSaveRef.current = true;
           setState(loaded);
           lastSavedDigestRef.current = JSON.stringify(loaded);
         }
@@ -192,6 +193,7 @@ export default function App({
       });
     }
     const unsubscribe = subscribeWorkspaceUpdates((next) => {
+      skipNextLocalSaveRef.current = true;
       setState(next);
       setAnnouncement('Workspace diperbarui oleh AI melalui MCP');
     });
@@ -203,9 +205,17 @@ export default function App({
 
   // Debounced (400ms) with a 1.5s max wait: saving on every keystroke made typing laggy,
   // but a pure trailing debounce left the backend copy stale for a whole typing burst.
+  // skipNextLocalSaveRef prevents echoing incoming remote/MCP snapshots back to the backend,
+  // which otherwise risks overwriting newer concurrent MCP mutations.
+  const skipNextLocalSaveRef = useRef(false);
   const dirtySinceRef = useRef<number | null>(null);
   useEffect(() => {
     if (!hydrated) return;
+    if (skipNextLocalSaveRef.current) {
+      skipNextLocalSaveRef.current = false;
+      dirtySinceRef.current = null;
+      return;
+    }
     const now = Date.now();
     if (dirtySinceRef.current === null) dirtySinceRef.current = now;
     const waited = now - dirtySinceRef.current;

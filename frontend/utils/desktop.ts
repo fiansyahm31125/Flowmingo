@@ -240,6 +240,7 @@ export function subscribeWorkspaceUpdates(
     }
     let disposed = false;
     let source: EventSource | null = null;
+    let reconnectTimer: number | null = null;
 
     const refreshFromServer = () => {
       if (disposed) return;
@@ -259,15 +260,34 @@ export function subscribeWorkspaceUpdates(
       }
     };
 
+    const onFocus = () => {
+      refreshFromServer();
+    };
+
     const connectSse = () => {
       if (disposed || source) return;
       source = new EventSource('/api/events');
       source.addEventListener('workspace', refreshFromServer);
-      source.addEventListener('open', () => {
-        refreshFromServer();
+      source.addEventListener('open', refreshFromServer);
+      source.addEventListener('error', () => {
+        if (disposed || !source) return;
+        if (source.readyState === EventSource.CLOSED) {
+          source.removeEventListener('workspace', refreshFromServer);
+          source.removeEventListener('open', refreshFromServer);
+          source.close();
+          source = null;
+          if (reconnectTimer === null) {
+            reconnectTimer = window.setTimeout(() => {
+              reconnectTimer = null;
+              connectSse();
+            }, 1500);
+          }
+        }
       });
-      document.addEventListener('visibilitychange', onVisibility);
     };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
 
     if (webMirrorDetected) {
       connectSse();
@@ -282,8 +302,14 @@ export function subscribeWorkspaceUpdates(
     return () => {
       disposed = true;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       if (source) {
         source.removeEventListener('workspace', refreshFromServer);
+        source.removeEventListener('open', refreshFromServer);
         source.close();
         source = null;
       }
