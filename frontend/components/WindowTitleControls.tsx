@@ -113,8 +113,8 @@ export function WindowTitleControls({ heightClass = 'h-9' }: { heightClass?: str
       </button>
       <button
         type="button"
-        aria-label="Tutup aplikasi"
-        title="Exit"
+        aria-label="Sembunyikan ke background (system tray)"
+        title="Sembunyikan ke tray (tetap berjalan di background)"
         onClick={safeClose}
         className="inline-flex w-12 items-center justify-center text-on-surface/85 hover:bg-[#e81123] hover:text-white transition-colors duration-state-change ease-state-change cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#e81123]"
       >

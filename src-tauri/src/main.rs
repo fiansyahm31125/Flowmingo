@@ -19,7 +19,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, LogicalSize, Manager, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, LogicalSize, Manager, WebviewWindow, WindowEvent,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,6 +188,15 @@ fn set_webview_low_memory(win: &WebviewWindow, low: bool) {
 
 #[cfg(not(windows))]
 fn set_webview_low_memory(_win: &WebviewWindow, _low: bool) {}
+
+fn restore_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        set_webview_low_memory(&win, false);
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
 
 fn apply_proper_window_bounds(win: &WebviewWindow, bounds: &WindowBounds) -> (f64, f64, f64) {
     if let Ok(Some(monitor)) = win.current_monitor() {
@@ -947,6 +960,66 @@ fn main() {
             });
             app.manage(web_mode_mgr);
 
+            let quitting = Arc::new(AtomicBool::new(false));
+            let quitting_tray = Arc::clone(&quitting);
+
+            // System Tray: keeps MCP & Web Mode running in background like Komodoro.
+            let open_item =
+                MenuItem::with_id(app, "open", "Buka Flowmingo", true, None::<&str>)?;
+            let web_item = MenuItem::with_id(
+                app,
+                "open_web",
+                "Buka di Browser (Web Mode)",
+                true,
+                None::<&str>,
+            )?;
+            let sep_item = PredefinedMenuItem::separator(app)?;
+            let quit_item =
+                MenuItem::with_id(app, "quit", "Keluar Sepenuhnya", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &web_item, &sep_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .menu(&tray_menu)
+                .tooltip("Flowmingo — Berjalan di latar belakang (MCP aktif)")
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app_handle, event| match event.id().as_ref() {
+                    "open" => restore_main_window(app_handle),
+                    "open_web" => {
+                        if let Some(mgr) = app_handle.try_state::<Arc<web_mode::WebModeManager>>() {
+                            let mgr = Arc::clone(mgr.inner());
+                            tauri::async_runtime::spawn(async move {
+                                let status = mgr.status().await;
+                                let url = match status.url {
+                                    Some(u) => Some(u),
+                                    None => mgr.start().await.ok().and_then(|s| s.url),
+                                };
+                                if let Some(target) = url {
+                                    let _ = browser::open_url(&target);
+                                }
+                            });
+                        }
+                    }
+                    "quit" => {
+                        quitting_tray.store(true, Ordering::SeqCst);
+                        app_handle.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        restore_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app)?;
+
             if let Some(main_win) = app.get_webview_window("main") {
                 let bounds_file = app.path().app_data_dir()?.join("window-bounds-v1.json");
                 let saved = load_window_bounds(&bounds_file);
@@ -958,8 +1031,18 @@ fn main() {
                     Arc::new(AtomicBool::new(main_win.is_maximized().unwrap_or(false)));
                 let win_ref = main_win.clone();
                 let bounds_file_ev = bounds_file.clone();
+                let quitting_win = Arc::clone(&quitting);
 
                 main_win.on_window_event(move |event| {
+                    // Close to system tray instead of exiting so background MCP/Web services stay alive.
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        if !quitting_win.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                            let _ = win_ref.hide();
+                            set_webview_low_memory(&win_ref, true);
+                        }
+                        return;
+                    }
                     // Ask WebView2 to trim its memory while the window is in the background.
                     if let WindowEvent::Focused(focused) = event {
                         set_webview_low_memory(&win_ref, !*focused);
