@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.37',
+    title: 'Mode Background & System Tray ala Komodoro',
+    date: '2026-12-23',
+    summary:
+      'Flowmingo kini dapat berjalan di latar belakang melalui system tray sehingga server MCP dan Web Mode tetap aktif meskipun jendela utama ditutup.',
+    items: [
+      {
+        category: 'new',
+        text: 'System Tray bawaan Tauri: klik kiri ikon tray untuk membuka kembali jendela Flowmingo, atau klik kanan untuk membuka Web Mode di browser maupun keluar sepenuhnya.',
+      },
+      {
+        category: 'new',
+        text: 'Close-to-Tray: menekan tombol × pada jendela utama menyembunyikan Flowmingo ke system tray dan menurunkan pemakaian memori WebView2 tanpa mematikan layanan MCP/Web Mode.',
+      },
+    ],
+  },
+  {
     version: '0.1.36',
     title: 'Nested Folder & Drag-and-Drop di Planning Tree (Auto-Putus Prototype)',
     date: '2026-12-22',
