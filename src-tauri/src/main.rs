@@ -949,7 +949,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .setup(|app| {
+        .setup(move |app| {
             let primary = state_path(app.handle())
                 .map_err(|e| std::io::Error::other(e))?;
             let backup = state_backup_path(app.handle())

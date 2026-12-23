@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SERVER_VERSION = '0.1.39';
+const SERVER_VERSION = '0.1.40';
 const CATALOG = JSON.parse(
   fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools.json'), 'utf8'),
 );

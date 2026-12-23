@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.40',
+    title: 'Perbaikan Build Rust & Close-to-Tray',
+    date: '2026-12-23',
+    summary:
+      'Memperbaiki error kompilasi Rust E0373 pada closure setup() di v0.1.39 sehingga build semua platform berhasil dan Flowmingo tetap berjalan di system tray.',
+    items: [
+      {
+        category: 'fixed',
+        text: 'Menambahkan keyword move pada closure .setup(move |app| ...) di main.rs agar Arc<AtomicBool> quitting_setup memenuhi lifetime \'static Tauri v2.',
+      },
+      {
+        category: 'fixed',
+        text: 'Mempertahankan hide_to_tray dan guard RunEvent::ExitRequested agar tombol × menyembunyikan Flowmingo ke background tanpa keluar.',
+      },
+    ],
+  },
+  {
     version: '0.1.39',
     title: 'Perbaikan Close-to-Tray & Build Cross-Platform',
     date: '2026-12-23',
