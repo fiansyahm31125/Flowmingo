@@ -1,5 +1,6 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   BookOpen,
   Check,
   CheckSquare,
@@ -14,7 +15,9 @@ import {
   Film,
   FolderKanban,
   Image as ImageIcon,
-  Layers,
+  LayoutGrid,
+  Map as MapIcon,
+  MapPin,
   Music,
   Network,
   Pencil,
@@ -22,6 +25,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -36,17 +40,25 @@ import type {
 } from '../types/flowmingo';
 import { copyToClipboard } from '../utils/desktop';
 import {
+  buildFeatureTree,
   type FeatureTreeNode,
   filterFeatureTree,
   flattenFeatureOptions,
   formatShortDateId,
+  getFeatureAncestors,
   getFeatureProgress,
   nextFeatureStatus,
 } from '../utils/flowmingo';
 import { buildFeatureWorkPrompt } from '../utils/generators';
+import {
+  countScreenAnnotations,
+  getAssetImageUrl,
+  getPrimaryAsset,
+  SCREEN_STATUS_LABELS,
+  SCREEN_TYPE_LABELS,
+} from '../utils/planning';
 import { FeatureDetailModal } from './FeatureDetailModal';
 import { detectFileKind, FilePreviewModal } from './FilePreviewModal';
-import { useStableCallback } from './TreeItemRow';
 
 // Planning is a large panel most sessions never open.
 const PlanningPanel = lazy(() => import('./PlanningPanel').then((m) => ({ default: m.PlanningPanel })));
@@ -132,134 +144,6 @@ function fileLabel(file: string) {
     : file.split(/[/\\]/).pop() || file;
 }
 
-/** Memoised so typing in search or quick-add does not re-render every row. */
-const FeatureRow = memo(function FeatureRow({
-  node,
-  hasChildren,
-  collapsed,
-  isSelected,
-  todayIso,
-  onSelect,
-  onEdit,
-  onToggleCollapse,
-  onChangeStatus,
-}: TreeRow & {
-  isSelected: boolean;
-  todayIso: string;
-  onSelect: (id: string) => void;
-  onEdit: (id: string) => void;
-  onToggleCollapse: (id: string) => void;
-  onChangeStatus: (id: string, status: FeatureStatus) => void;
-}) {
-  const feat = node.feature;
-  const meta = STATUS_META[feat.status];
-  const doneTasks = feat.checklist?.filter((c) => c.done).length ?? 0;
-  const overdue =
-    feat.dueDate && feat.status !== 'selesai' && feat.dueDate < todayIso;
-  return (
-    <li
-      onClick={() => onSelect(feat.id)}
-      className={`offscreen-skip grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_120px_110px_80px] gap-3 items-center min-h-12 px-4 py-1.5 border-b border-outline/60 cursor-pointer transition-colors duration-state-change ${
-        isSelected
-          ? 'bg-surface-container-high shadow-[inset_3px_0_0_var(--color-primary)]'
-          : 'hover:bg-surface-container'
-      } ${!node.matchedDirectly ? 'opacity-70' : ''}`}
-    >
-      <div
-        className="flex items-center gap-2 min-w-0"
-        style={{ paddingLeft: `${node.depth * 22}px` }}
-      >
-        {hasChildren ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleCollapse(feat.id);
-            }}
-            aria-expanded={!collapsed}
-            aria-label={
-              collapsed
-                ? `Buka ${node.children.length} sub-fitur dari ${feat.title}`
-                : `Tutup sub-fitur dari ${feat.title}`
-            }
-            className="inline-flex items-center justify-center w-6 h-6 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest cursor-pointer shrink-0"
-          >
-            {collapsed ? (
-              <ChevronRight className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="w-4 h-4" aria-hidden="true" />
-            )}
-          </button>
-        ) : (
-          <span
-            aria-hidden="true"
-            className={`shrink-0 ${node.depth > 0 ? 'w-6 flex justify-center' : 'w-6'}`}
-          >
-            {node.depth > 0 && <span className="block w-3 h-px bg-outline-variant" />}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(feat.id);
-          }}
-          onDoubleClick={() => onEdit(feat.id)}
-          aria-current={isSelected ? 'true' : undefined}
-          className={`min-w-0 truncate text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded ${
-            node.depth === 0
-              ? 'font-title text-title-sm text-on-surface'
-              : 'font-body text-body-md text-on-surface/90'
-          }`}
-        >
-          {feat.title}
-        </button>
-        {feat.source === 'mcp' && (
-          <Cpu
-            className="w-3.5 h-3.5 text-primary shrink-0"
-            aria-label="Diperbarui lewat MCP"
-          />
-        )}
-        {feat.priority === 'tinggi' && (
-          <span className="shrink-0 px-1.5 rounded font-code text-[10px] uppercase bg-error/15 text-error">
-            tinggi
-          </span>
-        )}
-        {overdue && (
-          <span className="shrink-0 px-1.5 rounded font-code text-[10px] bg-error/15 text-error">
-            lewat {formatShortDateId(feat.dueDate ?? '')}
-          </span>
-        )}
-        {feat.checklist && feat.checklist.length > 0 && (
-          <span className="hidden sm:inline-flex shrink-0 items-center gap-1 font-code text-[11px] text-on-surface-variant">
-            <CheckSquare className="w-3 h-3" aria-hidden="true" />
-            {doneTasks}/{feat.checklist.length}
-          </span>
-        )}
-      </div>
-      <span className="hidden md:block truncate font-body text-body-sm text-on-surface-variant">
-        {feat.module}
-      </span>
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onChangeStatus(feat.id, nextFeatureStatus(feat.status));
-        }}
-        title="Klik untuk ubah status (Belum → Proses → Selesai)"
-        className={`justify-self-start px-2.5 py-0.5 rounded-full font-label text-label-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${meta.pillClass}`}
-      >
-        {meta.label}
-      </button>
-      <span className="hidden md:block font-code text-[12px] text-on-surface-variant tabular-nums">
-        {node.subtreeStats.total > 0
-          ? `${node.subtreeStats.done}/${node.subtreeStats.total}`
-          : ''}
-      </span>
-    </li>
-  );
-});
-
 export function FeaturesView({
   focusRequest = null,
   projectName,
@@ -283,14 +167,29 @@ export function FeaturesView({
   onCopySprintSummary,
 }: FeaturesViewProps) {
   const [query, setQuery] = useState('');
-  const [featureViewMode, setFeatureViewMode] = useState<'tree' | 'planning'>('tree');
   const [statusFilter, setStatusFilter] = useState<FeatureStatus | 'semua'>('semua');
   const [moduleFilter, setModuleFilter] = useState<string>('semua');
   const [projectFilter, setProjectFilter] = useState<string>('semua');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [selectedId, setSelectedId] = useState<string | null>(focusRequest?.id ?? null);
+  const [screenFocus, setScreenFocus] = useState<{ id: string; nonce: number } | null>(null);
+  const [boardTab, setBoardTab] = useState<'ringkasan' | 'prd' | 'roadmap' | 'task'>('ringkasan');
+  const [taskRootFilter, setTaskRootFilter] = useState<string>('semua');
+  const [copiedPrd, setCopiedPrd] = useState(false);
+  const planningRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (focusRequest) setSelectedId(focusRequest.id);
+    if (!focusRequest) return;
+    setSelectedId(focusRequest.id);
+    const ancestors = getFeatureAncestors(focusRequest.id, features);
+    if (ancestors.length > 0) {
+      setCollapsedIds((prev) => {
+        const next = { ...prev };
+        for (const a of ancestors) delete next[a.id];
+        return next;
+      });
+    }
+    // features dibaca pada saat request masuk; sengaja tidak ikut dependency
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest]);
   const [copiedFeatureId, setCopiedFeatureId] = useState<string | null>(null);
   const [editingFeatureId, setEditingFeatureId] = useState<string | null>(null);
@@ -422,9 +321,6 @@ export function FeaturesView({
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
-  const handleRowToggle = useStableCallback(toggleCollapse);
-  const handleRowStatus = useStableCallback(onUpdateFeatureStatus);
-
   const allExpanded = collapsibleIds.every((id) => !collapsedIds[id]);
 
   function handleToggleAll() {
@@ -509,71 +405,458 @@ export function FeaturesView({
   const ghostBtn =
     'inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-md border border-outline-variant bg-surface-container text-on-surface font-label text-label-md hover:border-primary/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 
-  const viewModeToggle = onChangeScreens ? (
-    <div
-      role="group"
-      aria-label="Mode tampilan tab Fitur"
-      className="inline-flex items-center rounded-md bg-surface-container border border-outline h-10 px-1 shrink-0"
-    >
-      <button
-        type="button"
-        aria-pressed={featureViewMode === 'tree'}
-        onClick={() => setFeatureViewMode('tree')}
-        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded font-label text-label-sm cursor-pointer transition-colors ${
-          featureViewMode === 'tree'
-            ? 'bg-primary text-on-primary'
-            : 'text-on-surface-variant hover:text-on-surface'
-        }`}
-      >
-        <span>Pohon Fitur</span>
-        <span className="font-code text-[10px] opacity-80">{features.length}</span>
-      </button>
-      <button
-        type="button"
-        aria-pressed={featureViewMode === 'planning'}
-        onClick={() => setFeatureViewMode('planning')}
-        className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded font-label text-label-sm cursor-pointer transition-colors ${
-          featureViewMode === 'planning'
-            ? 'bg-primary text-on-primary'
-            : 'text-on-surface-variant hover:text-on-surface'
-        }`}
-      >
-        <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-        <span>Planning</span>
-        <span className="font-code text-[10px] opacity-80">{screens.length}</span>
-      </button>
-    </div>
-  ) : null;
+  // ───────── Papan gabungan Fitur + Planning (Perencanaan → Prototipe → Implementasi) ─────────
+  const linkedScreens = selectedFeature
+    ? screens.filter((s) => s.featureIds.includes(selectedFeature.id))
+    : [];
+  const sameModuleScreens =
+    selectedFeature && linkedScreens.length === 0
+      ? screens.filter(
+          (s) => s.module.trim().toLowerCase() === selectedFeature.module.trim().toLowerCase(),
+        )
+      : [];
+  const stageScreens = selectedFeature
+    ? linkedScreens.length > 0
+      ? linkedScreens
+      : sameModuleScreens
+    : screens;
+  const selectedChecklist = selectedFeature?.checklist ?? [];
+  const checklistDone = selectedChecklist.filter((c) => c.done).length;
+  const childrenDone = selectedChildren.filter((c) => c.status === 'selesai').length;
+  const taskDone = selectedChecklist.length > 0 ? checklistDone : childrenDone;
+  const taskTotal = selectedChecklist.length > 0 ? selectedChecklist.length : selectedChildren.length;
 
-  if (featureViewMode === 'planning' && onChangeScreens) {
+  // ───────── Ringkasan / PRD / Task (adaptasi referensi dari data yang sudah ada) ─────────
+  const prdRoots = useMemo(() => buildFeatureTree(scopedFeatures), [scopedFeatures]);
+  const rootTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of features) {
+      const ancestors = getFeatureAncestors(f.id, features);
+      map.set(f.id, ancestors[0]?.title ?? f.title);
+    }
+    return map;
+  }, [features]);
+
+  type BoardTask = {
+    key: string;
+    title: string;
+    subtitle: string;
+    rootId: string;
+    rootTitle: string;
+    column: FeatureStatus;
+    kind: 'checklist' | 'subfitur';
+    featureId: string;
+    itemId?: string;
+    priority?: FeaturePriority;
+    dueDate?: string;
+    done?: boolean;
+    status?: FeatureStatus;
+  };
+
+  const allTasks = useMemo<BoardTask[]>(() => {
+    const needle = query.trim().toLowerCase();
+    const out: BoardTask[] = [];
+    for (const f of scopedFeatures) {
+      const rootTitle = rootTitleById.get(f.id) ?? f.title;
+      const rootId = getFeatureAncestors(f.id, features)[0]?.id ?? f.id;
+      if (taskRootFilter !== 'semua' && rootId !== taskRootFilter) continue;
+      for (const item of f.checklist ?? []) {
+        const column: FeatureStatus = item.done
+          ? 'selesai'
+          : f.status === 'proses'
+            ? 'proses'
+            : 'belum';
+        out.push({
+          key: `chk:${f.id}:${item.id}`,
+          title: item.text,
+          subtitle: f.title,
+          rootId,
+          rootTitle,
+          column,
+          kind: 'checklist',
+          featureId: f.id,
+          itemId: item.id,
+          priority: f.priority,
+          dueDate: item.dueDate,
+          done: item.done,
+        });
+      }
+      if (f.parentId) {
+        out.push({
+          key: `sub:${f.id}`,
+          title: f.title,
+          subtitle: rootTitle,
+          rootId,
+          rootTitle,
+          column: f.status,
+          kind: 'subfitur',
+          featureId: f.id,
+          priority: f.priority,
+          dueDate: f.dueDate,
+          status: f.status,
+        });
+      }
+    }
+    if (!needle) return out;
+    return out.filter(
+      (t) =>
+        t.title.toLowerCase().includes(needle) || t.subtitle.toLowerCase().includes(needle),
+    );
+  }, [scopedFeatures, features, query, taskRootFilter, rootTitleById]);
+
+  const taskCounts = useMemo(
+    () => ({
+      belum: allTasks.filter((t) => t.column === 'belum').length,
+      proses: allTasks.filter((t) => t.column === 'proses').length,
+      selesai: allTasks.filter((t) => t.column === 'selesai').length,
+    }),
+    [allTasks],
+  );
+  const subFeatureCount = scopedFeatures.filter((f) => Boolean(f.parentId)).length;
+  const latestFeatureDate = features.reduce<string | null>((acc, f) => {
+    const d = typeof f.updatedAt === 'string' ? f.updatedAt.slice(0, 10) : '';
+    return d && (!acc || d > acc) ? d : acc;
+  }, null);
+  const topModules = useMemo(() => [...new Set(scopedFeatures.map((f) => f.module.trim()).filter(Boolean))].slice(0, 4), [scopedFeatures]);
+  const prdLinkedDocs = useMemo(() => {
+    const seen = new Set<string>();
+    const docs: { slug: string; title: string; feature: FeatureItem }[] = [];
+    for (const f of scopedFeatures) {
+      if (!f.wikiSlug || seen.has(f.wikiSlug)) continue;
+      const wiki = wikis.find((w) => w.slug === f.wikiSlug);
+      if (!wiki) continue;
+      seen.add(f.wikiSlug);
+      docs.push({ slug: f.wikiSlug, title: wiki.title, feature: f });
+    }
+    return docs;
+  }, [scopedFeatures, wikis]);
+
+  function handleToggleTaskChecklist(featureId: string, itemId: string) {
+    const feat = features.find((f) => f.id === featureId);
+    if (!feat || !onUpdateFeature || !feat.checklist) return;
+    onUpdateFeature({
+      ...feat,
+      checklist: feat.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c)),
+    });
+  }
+
+  function priorityBars(priority?: FeaturePriority) {
+    const active = priority === 'tinggi' ? 3 : priority === 'rendah' ? 1 : 2;
     return (
-      <div className="w-full flex flex-col gap-gutter-sm h-full min-h-0">
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-gutter-sm">
-          <div>
-            <h1 className="font-headline text-headline-md text-on-surface">
-              Fitur · Planning Mode
-            </h1>
-            <p className="font-body text-body-sm text-on-surface-variant">
-              {projectName} · {screens.length} screen (page, modal, drawer, komponen)
-            </p>
-          </div>
-          {viewModeToggle}
-        </div>
-        <div className="flex-1 min-h-0 flex">
-          <Suspense fallback={null}>
-          <PlanningPanel
-            projectName={projectName}
-            projects={projects}
-            features={features}
-            wikis={wikis}
-            screens={screens}
-            onChangeScreens={onChangeScreens}
-            onConvertScreenToFeature={onConvertScreenToFeature}
-            onOpenWikiSlug={onOpenWikiSlug}
+      <span className="inline-flex items-end gap-[2px]" aria-hidden="true" title={`Prioritas ${priority ?? 'sedang'}`}>
+        {[5, 8, 11].map((h, i) => (
+          <span
+            key={h}
+            style={{ height: `${h}px` }}
+            className={`w-[3px] rounded-sm ${i < active ? 'bg-primary' : 'bg-outline-variant'}`}
           />
-          </Suspense>
-        </div>
+        ))}
+      </span>
+    );
+  }
+
+  function buildPrdMarkdown(): string {
+    const lines: string[] = [
+      `# PRD — Project Requirements Document`,
+      ``,
+      `## 1. Overview`,
+      ``,
+      `${projectName} terdiri dari ${prdRoots.length} fitur utama dan ${subFeatureCount} sub-fitur, ${screens.length} screen prototipe, dan ${allTasks.length} task (${taskCounts.selesai} selesai).`,
+      ``,
+    ];
+    for (const root of prdRoots) {
+      if (root.feature.description.trim()) {
+        lines.push(`- **${root.feature.title}** — ${root.feature.description.trim()}`);
+      }
+    }
+    lines.push(``, `## 2. Requirements / Fitur`, ``);
+    const walk = (nodes: FeatureTreeNode[]) => {
+      for (const n of nodes) {
+        lines.push(
+          `${'  '.repeat(n.depth)}- [${n.feature.status === 'selesai' ? 'x' : ' '}] ${n.feature.title} (${n.feature.module || 'Umum'} — ${STATUS_META[n.feature.status].label})`,
+        );
+        walk(n.children);
+      }
+    };
+    walk(prdRoots);
+    lines.push(``, `## 3. Prototipe & Screen`, ``);
+    if (screens.length === 0) {
+      lines.push(`Belum ada screen prototipe.`);
+    } else {
+      for (const s of screens) {
+        lines.push(
+          `- ${SCREEN_TYPE_LABELS[s.type]} **${s.title}** — ${s.route || s.triggerLabel || s.module} (${SCREEN_STATUS_LABELS[s.status]})`,
+        );
+      }
+    }
+    lines.push(``, `## 4. Task & Checklist`, ``);
+    const withChecklist = scopedFeatures.filter((f) => (f.checklist ?? []).length > 0);
+    if (withChecklist.length === 0) {
+      lines.push(`Belum ada checklist task. Sub-fitur tercatat sebagai task di tab Task.`);
+    } else {
+      for (const f of withChecklist) {
+        lines.push(`### ${f.title}`, ``);
+        for (const item of f.checklist ?? []) {
+          lines.push(`- [${item.done ? 'x' : ' '}] ${item.text}`);
+        }
+        lines.push(``);
+      }
+    }
+    if (prdLinkedDocs.length > 0) {
+      lines.push(`## 5. Dokumen Terkait`, ``);
+      for (const d of prdLinkedDocs) lines.push(`- [[${d.slug}]] — ${d.title}`);
+      lines.push(``);
+    }
+    return lines.join('\n');
+  }
+
+  function handleCopyPrd() {
+    void copyToClipboard(buildPrdMarkdown());
+    setCopiedPrd(true);
+    window.setTimeout(() => setCopiedPrd(false), 1800);
+  }
+
+  function scrollToPlanning() {
+    planningRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function handleFocusScreen(screenId: string) {
+    setScreenFocus({ id: screenId, nonce: Date.now() });
+    scrollToPlanning();
+  }
+
+  function handleToggleChecklistItem(itemId: string) {
+    if (!selectedFeature || !onUpdateFeature || !selectedFeature.checklist) return;
+    onUpdateFeature({
+      ...selectedFeature,
+      checklist: selectedFeature.checklist.map((c) =>
+        c.id === itemId ? { ...c, done: !c.done } : c,
+      ),
+    });
+  }
+
+  function stageHeader(num: number, title: string, started: boolean) {
+    return (
+      <div className="flex items-center gap-2 px-1">
+        <span
+          aria-hidden="true"
+          className={`inline-flex items-center justify-center w-5 h-5 rounded-full font-code text-[11px] font-bold shrink-0 ${
+            started ? 'bg-primary text-on-primary' : 'bg-surface-container-highest text-on-surface-variant'
+          }`}
+        >
+          {num}
+        </span>
+        <span className="font-title text-title-sm text-on-surface">{title}</span>
+        <span
+          className={`ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-label text-[10px] shrink-0 ${
+            started
+              ? 'bg-burnt-orange-tint text-on-primary-container border-primary/50'
+              : 'bg-surface-container-low text-on-surface-variant border-outline'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-1.5 h-1.5 rounded-full ${started ? 'bg-primary' : 'bg-outline-variant'}`}
+          />
+          {started ? 'Siap dimulai' : 'Belum mulai'}
+        </span>
       </div>
+    );
+  }
+
+  function renderSubNode(node: FeatureTreeNode) {
+    const feat = node.feature;
+    const hasChildren = node.children.length > 0;
+    const collapsed = Boolean(collapsedIds[feat.id]);
+    const isSelected = selectedFeature?.id === feat.id;
+    const overdue = feat.dueDate && feat.status !== 'selesai' && feat.dueDate < todayIso;
+    return (
+      <div key={feat.id}>
+        <div
+          onClick={() => setSelectedId(feat.id)}
+          onDoubleClick={() => setEditingFeatureId(feat.id)}
+          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md cursor-pointer transition-colors ${
+            isSelected
+              ? 'bg-surface-container-high shadow-[inset_3px_0_0_var(--color-primary)]'
+              : 'hover:bg-surface-container'
+          } ${!node.matchedDirectly ? 'opacity-70' : ''}`}
+          style={{ marginLeft: `${node.depth * 14}px` }}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleCollapse(feat.id);
+              }}
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? `Buka sub-fitur dari ${feat.title}` : `Tutup sub-fitur dari ${feat.title}`}
+              className="inline-flex items-center justify-center w-5 h-5 rounded text-on-surface-variant hover:text-on-surface cursor-pointer shrink-0"
+            >
+              {collapsed ? (
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
+          ) : (
+            <span aria-hidden="true" className="w-5 flex justify-center shrink-0">
+              <span className="block w-2.5 h-px bg-outline-variant" />
+            </span>
+          )}
+          <span className="flex-1 min-w-0 truncate font-body text-body-sm text-on-surface">
+            {feat.title}
+          </span>
+          {feat.priority === 'tinggi' && (
+            <span className="shrink-0 px-1.5 rounded font-code text-[10px] uppercase bg-error/15 text-error">
+              tinggi
+            </span>
+          )}
+          {overdue && (
+            <span className="shrink-0 px-1.5 rounded font-code text-[10px] bg-error/15 text-error">
+              lewat {formatShortDateId(feat.dueDate ?? '')}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUpdateFeatureStatus(feat.id, nextFeatureStatus(feat.status));
+            }}
+            title="Klik untuk ubah status (Belum → Proses → Selesai)"
+            className={`shrink-0 px-2 py-0.5 rounded-full font-label text-[10px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${STATUS_META[feat.status].pillClass}`}
+          >
+            {STATUS_META[feat.status].label}
+          </button>
+        </div>
+        {hasChildren && !collapsed && node.children.map((child) => renderSubNode(child))}
+      </div>
+    );
+  }
+
+  function renderFeatureCard(node: FeatureTreeNode) {
+    const feat = node.feature;
+    const meta = STATUS_META[feat.status];
+    const doneTasks = feat.checklist?.filter((c) => c.done).length ?? 0;
+    const overdue = feat.dueDate && feat.status !== 'selesai' && feat.dueDate < todayIso;
+    const hasChildren = node.children.length > 0;
+    const expanded = !collapsedIds[feat.id];
+    const isSelected = selectedFeature?.id === feat.id;
+    return (
+      <article
+        key={feat.id}
+        onClick={() => setSelectedId(feat.id)}
+        onDoubleClick={() => setEditingFeatureId(feat.id)}
+        className={`rounded-xl border bg-surface-container p-3.5 cursor-pointer transition-colors duration-state-change shadow-md ${
+          isSelected
+            ? 'border-primary ring-1 ring-primary/60 shadow-[0_0_18px_-6px_rgba(249,115,22,0.65)]'
+            : 'border-outline hover:border-outline-variant'
+        } ${!node.matchedDirectly ? 'opacity-70' : ''}`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5 mb-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUpdateFeatureStatus(feat.id, nextFeatureStatus(feat.status));
+            }}
+            title="Klik untuk ubah status (Belum → Proses → Selesai)"
+            className={`px-2.5 py-0.5 rounded-full font-label text-[11px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${meta.pillClass}`}
+          >
+            {meta.label}
+          </button>
+          {feat.source === 'mcp' && (
+            <Cpu className="w-3.5 h-3.5 text-primary shrink-0" aria-label="Diperbarui lewat MCP" />
+          )}
+          {feat.priority === 'tinggi' && (
+            <span className="px-1.5 rounded font-code text-[10px] uppercase bg-error/15 text-error">
+              tinggi
+            </span>
+          )}
+          {overdue && (
+            <span className="px-1.5 rounded font-code text-[10px] bg-error/15 text-error">
+              lewat {formatShortDateId(feat.dueDate ?? '')}
+            </span>
+          )}
+          {feat.checklist && feat.checklist.length > 0 && (
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1 font-code text-[11px] text-on-surface-variant">
+              <CheckSquare className="w-3 h-3" aria-hidden="true" />
+              {doneTasks}/{feat.checklist.length} task
+            </span>
+          )}
+        </div>
+        <h3 className="font-title text-title-sm text-on-surface leading-snug line-clamp-2">
+          {feat.title}
+        </h3>
+        {feat.description ? (
+          <p className="mt-1 font-body text-body-sm text-on-surface-variant leading-relaxed line-clamp-3">
+            {feat.description}
+          </p>
+        ) : null}
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {feat.module && (
+            <span className="px-2 py-0.5 rounded-full bg-surface-container-high border border-outline font-label text-[10px] text-on-surface-variant">
+              {feat.module}
+            </span>
+          )}
+          {feat.dueDate && (
+            <span
+              className={`font-code text-[11px] ${overdue ? 'text-error' : 'text-on-surface-variant'}`}
+            >
+              {formatShortDateId(feat.dueDate)}
+            </span>
+          )}
+          {node.subtreeStats.total > 0 && (
+            <span className="ml-auto font-code text-[11px] text-on-surface-variant tabular-nums">
+              {node.subtreeStats.done}/{node.subtreeStats.total} sub-fitur
+            </span>
+          )}
+        </div>
+        {node.subtreeStats.total > 0 && (
+          <div
+            className="mt-2 h-1.5 rounded-full overflow-hidden bg-surface-container-low flex"
+            role="img"
+            aria-label={`${node.subtreeStats.done} selesai, ${node.subtreeStats.inProgress} proses, ${node.subtreeStats.todo} belum dari ${node.subtreeStats.total} sub-fitur`}
+          >
+            {node.subtreeStats.done > 0 && (
+              <div className="bg-success" style={{ width: `${(node.subtreeStats.done / node.subtreeStats.total) * 100}%` }} />
+            )}
+            {node.subtreeStats.inProgress > 0 && (
+              <div className="bg-primary" style={{ width: `${(node.subtreeStats.inProgress / node.subtreeStats.total) * 100}%` }} />
+            )}
+            {node.subtreeStats.todo > 0 && (
+              <div className="bg-outline-variant" style={{ width: `${(node.subtreeStats.todo / node.subtreeStats.total) * 100}%` }} />
+            )}
+          </div>
+        )}
+        {hasChildren && (
+          <>
+            <div className="mt-3 flex justify-center">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleCollapse(feat.id);
+                }}
+                aria-expanded={expanded}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-highest border border-outline-variant font-label text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                <span>{expanded ? 'Sub-fitur' : `${node.subtreeStats.total} sub-fitur`}</span>
+                {expanded ? (
+                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="w-3 h-3" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {expanded && (
+              <div className="mt-2 pt-2 border-t border-outline/70 flex flex-col gap-0.5">
+                {node.children.map((child) => renderSubNode(child))}
+              </div>
+            )}
+          </>
+        )}
+      </article>
     );
   }
 
@@ -584,12 +867,12 @@ export function FeaturesView({
         {/* Header */}
         <div className="flex flex-wrap items-center gap-gutter-sm">
           <div className="flex-1 min-w-[190px]">
-            <h1 className="font-headline text-headline-md text-on-surface">Fitur</h1>
+            <h1 className="font-headline text-headline-md text-on-surface">Fitur &amp; Planning</h1>
             <p className="font-body text-body-sm text-on-surface-variant mt-0.5">
-              {projectName} · {features.length} fitur dalam {rootCount} root
+              {projectName} · {features.length} fitur dalam {rootCount} root · {screens.length}{' '}
+              screen prototipe
             </p>
           </div>
-          {viewModeToggle}
           {onOpenProjectManager && (
             <button
               type="button"
@@ -744,51 +1027,899 @@ export function FeaturesView({
           )}
         </div>
 
-        {/* Tree list */}
+        {/* Papan gabungan: Perencanaan (kartu fitur) → Prototipe (kartu screen) → Implementasi (task) */}
         <section
-          aria-label="Pohon fitur"
+          aria-label="Papan fitur dan planning"
           className="shrink-0 rounded-lg border border-outline bg-surface-container-low overflow-hidden"
         >
-          <div className="hidden md:grid grid-cols-[minmax(0,1fr)_120px_110px_80px] gap-3 px-4 py-2.5 border-b border-outline font-label text-[11px] uppercase tracking-wider text-on-surface-variant">
-            <span>Nama fitur</span>
-            <span>Modul</span>
-            <span>Status</span>
-            <span>Sub</span>
+          {/* Tab ala referensi: Ringkasan | PRD | Roadmap | Task */}
+          <div className="flex justify-center px-3 pt-3 pb-1">
+            <div
+              role="group"
+              aria-label="Tampilan papan fitur"
+              className="inline-flex flex-wrap justify-center items-center rounded-full bg-surface-container border border-outline p-1 gap-1"
+            >
+              {(
+                [
+                  ['ringkasan', 'Ringkasan', LayoutGrid],
+                  ['prd', 'PRD', FileText],
+                  ['roadmap', 'Roadmap', MapIcon],
+                  ['task', 'Task', CheckSquare],
+                ] as const
+              ).map(([id, label, Icon]) => {
+                const active = boardTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setBoardTab(id)}
+                    className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full font-label text-label-md cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      active
+                        ? 'bg-primary text-on-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{label}</span>
+                    {id === 'task' && allTasks.length > 0 && (
+                      <span className="font-code text-[10px] opacity-80">{allTasks.length}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {rows.length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <p className="font-title text-title-sm text-on-surface">
-                Belum ada fitur yang cocok dengan filter ini
+          {boardTab === 'roadmap' && (
+          <div
+            className="flow-scroll overflow-x-auto"
+            style={{
+              backgroundImage:
+                'radial-gradient(circle, var(--color-outline-variant) 1px, transparent 1px)',
+              backgroundSize: '22px 22px',
+            }}
+          >
+            <div className="flex items-start gap-2 p-4 min-w-[980px]">
+              {/* ── 1 · Perencanaan: kartu fitur root (sub-fitur di dalam kartu) ── */}
+              <div className="w-[300px] shrink-0 flex flex-col gap-3">
+                {stageHeader(1, 'Perencanaan', treeNodes.length > 0)}
+                {treeNodes.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-outline bg-surface-container/60 px-4 py-8 text-center">
+                    <p className="font-title text-title-sm text-on-surface">
+                      Belum ada fitur yang cocok dengan filter ini
+                    </p>
+                    <p className="font-body text-body-sm text-on-surface-variant mt-1">
+                      Tambahkan fitur di bawah, atau sinkronkan langsung dari AI via MCP.
+                    </p>
+                  </div>
+                ) : (
+                  treeNodes.map((node) => renderFeatureCard(node))
+                )}
+                <button
+                  type="button"
+                  onClick={handleNewRoot}
+                  className="rounded-xl border border-dashed border-outline-variant bg-surface-container/40 px-4 py-3 inline-flex items-center justify-center gap-1.5 font-label text-label-md text-on-surface-variant hover:text-primary hover:border-primary cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Fitur baru</span>
+                </button>
+              </div>
+
+              <div aria-hidden="true" className="self-center shrink-0 w-9 flex justify-center text-on-surface-variant">
+                <ArrowRight className="w-5 h-5" />
+              </div>
+
+              {/* ── 2 · Prototipe: kartu screen planning milik fitur terpilih ── */}
+              <div className="w-[272px] shrink-0 flex flex-col gap-3">
+                {stageHeader(2, 'Prototipe', stageScreens.length > 0)}
+                <p className="px-1 -mt-1 font-body text-body-sm text-on-surface-variant truncate">
+                  {!selectedFeature
+                    ? 'Semua screen planning'
+                    : linkedScreens.length > 0
+                      ? `Terhubung ke “${selectedFeature.title}”`
+                      : sameModuleScreens.length > 0
+                        ? `Belum terhubung · modul sama: ${selectedFeature.module}`
+                        : selectedFeature.title}
+                </p>
+                {stageScreens.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-outline bg-surface-container/60 px-4 py-8 text-center">
+                    <ImageIcon className="w-6 h-6 mx-auto text-on-surface-variant/60" aria-hidden="true" />
+                    <p className="font-title text-title-sm text-on-surface mt-2">
+                      Belum ada prototipe
+                    </p>
+                    <p className="font-body text-body-sm text-on-surface-variant mt-1">
+                      {selectedFeature
+                        ? `Buat screen untuk “${selectedFeature.title}” di panel Planning bawah.`
+                        : 'Buat screen pertama di panel Planning bawah.'}
+                    </p>
+                  </div>
+                ) : (
+                  stageScreens.map((s) => {
+                    const primary = getPrimaryAsset(s);
+                    const thumb = primary ? getAssetImageUrl(primary, 'before') : null;
+                    const pinCount = countScreenAnnotations(s);
+                    const isLinked = selectedFeature
+                      ? s.featureIds.includes(selectedFeature.id)
+                      : false;
+                    const isFocused = screenFocus?.id === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => handleFocusScreen(s.id)}
+                        aria-pressed={isFocused}
+                        className={`w-full text-left rounded-xl border bg-surface-container p-3 cursor-pointer shadow-md transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          isFocused
+                            ? 'border-primary ring-1 ring-primary/60'
+                            : 'border-outline hover:border-outline-variant'
+                        }`}
+                      >
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={s.title}
+                            loading="lazy"
+                            className="w-full h-28 object-cover rounded-lg bg-surface-container-low border border-outline mb-2.5 pointer-events-none"
+                          />
+                        ) : (
+                          <div className="w-full h-24 rounded-lg bg-surface-container-low border border-dashed border-outline flex flex-col items-center justify-center gap-1 mb-2.5">
+                            <ImageIcon className="w-5 h-5 text-on-surface-variant/50" aria-hidden="true" />
+                            <span className="font-body text-body-sm text-on-surface-variant/70">
+                              Belum ada mockup
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                          <span className="px-1.5 py-0.5 rounded border border-primary/40 bg-primary/15 font-code text-[9px] text-primary">
+                            {SCREEN_TYPE_LABELS[s.type]}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full border border-outline-variant bg-surface-container-highest font-label text-[9px] text-on-surface-variant">
+                            {SCREEN_STATUS_LABELS[s.status]}
+                          </span>
+                          {selectedFeature && !isLinked && (
+                            <span className="px-1.5 py-0.5 rounded-full border border-outline font-label text-[9px] text-on-surface-variant">
+                              modul sama
+                            </span>
+                          )}
+                          {pinCount > 0 && (
+                            <span className="ml-auto inline-flex items-center gap-0.5 font-code text-[10px] text-primary">
+                              <MapPin className="w-3 h-3" aria-hidden="true" />
+                              {pinCount}
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-title text-title-sm text-on-surface truncate">{s.title}</p>
+                        <p className="font-code text-[11px] text-on-surface-variant truncate mt-0.5">
+                          {s.route || s.triggerLabel || s.module}
+                        </p>
+                      </button>
+                    );
+                  })
+                )}
+                {onChangeScreens && (
+                  <button
+                    type="button"
+                    onClick={scrollToPlanning}
+                    className="rounded-xl border border-dashed border-outline-variant bg-surface-container/40 px-4 py-3 inline-flex items-center justify-center gap-1.5 font-label text-label-md text-on-surface-variant hover:text-primary hover:border-primary cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                    <span>Screen baru di Planning</span>
+                  </button>
+                )}
+              </div>
+
+              <div aria-hidden="true" className="self-center shrink-0 w-9 flex justify-center text-on-surface-variant">
+                <ArrowRight className="w-5 h-5" />
+              </div>
+
+              {/* ── 3 · Implementasi: task milik fitur terpilih ── */}
+              <div className="w-[272px] shrink-0 flex flex-col gap-3">
+                {stageHeader(
+                  3,
+                  'Implementasi',
+                  taskDone > 0 || selectedFeature?.status === 'proses',
+                )}
+                <article className="rounded-xl border border-outline bg-surface-container p-3.5 shadow-md">
+                  <div className="flex justify-center mb-2.5">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-highest border border-outline-variant font-code text-[12px] text-on-surface">
+                      <CheckSquare className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                      {taskDone}/{taskTotal} task
+                    </span>
+                  </div>
+                  {!selectedFeature ? (
+                    <p className="font-body text-body-sm text-on-surface-variant text-center py-4">
+                      Pilih kartu fitur di Perencanaan untuk melihat task-nya.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="font-body text-body-sm text-on-surface-variant text-center truncate mb-2">
+                        {selectedFeature.title}
+                      </p>
+                      {selectedChecklist.length > 0 ? (
+                        <ul className="flex flex-col gap-1">
+                          {selectedChecklist.map((item) => (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                disabled={!onUpdateFeature}
+                                onClick={() => handleToggleChecklistItem(item.id)}
+                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-surface-container-high text-left cursor-pointer disabled:cursor-default"
+                              >
+                                {item.done ? (
+                                  <CheckSquare className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+                                )}
+                                <span
+                                  className={`flex-1 min-w-0 truncate font-body text-body-sm ${
+                                    item.done
+                                      ? 'line-through text-on-surface-variant/70'
+                                      : 'text-on-surface'
+                                  }`}
+                                >
+                                  {item.text}
+                                </span>
+                                {item.dueDate && (
+                                  <span className="font-code text-[10px] text-on-surface-variant shrink-0">
+                                    {formatShortDateId(item.dueDate)}
+                                  </span>
+                                )}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : selectedChildren.length > 0 ? (
+                        <ul className="flex flex-col gap-1">
+                          {selectedChildren.map((child) => (
+                            <li key={child.id}>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedId(child.id)}
+                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-surface-container-high text-left cursor-pointer"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-2 h-2 rounded-full shrink-0 ${STATUS_META[child.status].dotClass}`}
+                                />
+                                <span className="flex-1 min-w-0 truncate font-body text-body-sm text-on-surface">
+                                  {child.title}
+                                </span>
+                                <span className="font-label text-[10px] text-on-surface-variant shrink-0">
+                                  {STATUS_META[child.status].label}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="font-body text-body-sm text-on-surface-variant text-center py-4">
+                          Belum ada task. Tambahkan checklist lewat Edit detail.
+                        </p>
+                      )}
+                      {onUpdateFeature && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingFeatureId(selectedFeature.id)}
+                          className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 h-9 rounded-md border border-outline-variant bg-surface-container text-on-surface-variant hover:text-primary hover:border-primary font-label text-label-md cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden="true" />
+                          <span>Task lewat Edit detail</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </article>
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* ── Ringkasan: peta mini + kartu PRD / Roadmap / Task ── */}
+          {boardTab === 'ringkasan' && (
+            <div className="p-4 flex flex-col gap-3">
+              <p className="font-body text-body-md text-on-surface/90 max-w-2xl">
+                <Sparkles className="inline w-4 h-4 text-primary mr-1 -mt-0.5" aria-hidden="true" />
+                Selesai! Sudah disusun{' '}
+                <strong className="text-on-surface">{prdRoots.length} fitur</strong>,{' '}
+                <strong className="text-on-surface">{subFeatureCount} sub-fitur</strong>, dan{' '}
+                <strong className="text-on-surface">{allTasks.length} task</strong> dari data
+                proyek kamu. Klik kartu mana pun di peta buat lihat detail atau langsung lanjut ke
+                tab terkait.
               </p>
-              <p className="font-body text-body-sm text-on-surface-variant mt-1">
-                Tambahkan fitur di bawah, atau sinkronkan langsung dari AI via MCP.
+              <div className="grid lg:grid-cols-2 gap-3 items-stretch">
+                {/* Peta mini */}
+                <button
+                  type="button"
+                  onClick={() => setBoardTab('roadmap')}
+                  className="text-left rounded-xl border border-outline bg-surface-container-low p-4 cursor-pointer hover:border-primary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <h3 className="font-headline text-headline-md text-on-surface">{projectName}</h3>
+                  <div
+                    className="mt-3 rounded-lg border border-outline p-3 flex flex-col gap-3 bg-surface-container-low"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(circle, var(--color-outline-variant) 1px, transparent 1px)',
+                      backgroundSize: '18px 18px',
+                    }}
+                  >
+                    <div className="flex items-stretch gap-2">
+                      <div className="flex-1 min-w-0 rounded-lg border border-outline bg-surface-container p-2.5">
+                        <div className="flex items-center gap-1.5 mb-2">
+                          <span className="font-code text-[10px] font-bold text-primary">1</span>
+                          <span className="font-title text-[11px] text-on-surface">Perencanaan</span>
+                          <span
+                            className={`ml-auto px-1.5 py-0.5 rounded-full font-label text-[9px] ${
+                              progress.total > 0 && progress.done === progress.total
+                                ? 'bg-success-container text-on-success-container'
+                                : 'bg-burnt-orange-tint text-on-primary-container'
+                            }`}
+                          >
+                            {progress.total > 0 && progress.done === progress.total
+                              ? '✓ Selesai'
+                              : scopedFeatures.length > 0
+                                ? 'Aktif'
+                                : 'Belum'}
+                          </span>
+                        </div>
+                        {prdRoots[0] ? (
+                          <div className="rounded-md bg-surface-container-high/70 border border-outline p-2">
+                            <p className="font-title text-[11px] text-on-surface truncate">
+                              {prdRoots[0].feature.title}
+                            </p>
+                            <p className="font-body text-[10px] text-on-surface-variant line-clamp-2 mt-0.5">
+                              {prdRoots[0].feature.description || prdRoots[0].feature.module}
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="font-body text-[11px] text-on-surface-variant">Belum ada fitur</p>
+                        )}
+                      </div>
+                      <div aria-hidden="true" className="self-center text-on-surface-variant shrink-0">
+                        <ArrowRight className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0 rounded-lg border border-outline bg-surface-container p-2.5">
+                        <div className="flex items-center gap-1.5 mb-2">
+                          <span className="font-code text-[10px] font-bold text-on-surface-variant">2</span>
+                          <span className="font-title text-[11px] text-on-surface">Prototipe</span>
+                          <span className="ml-auto px-1.5 py-0.5 rounded-full bg-surface-container-highest text-on-surface-variant font-label text-[9px]">
+                            {screens.length > 0 ? 'Aktif' : 'Opsional'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+                          <div className="h-8 rounded bg-surface-container-high/80 border border-outline" />
+                          <div className="h-8 rounded bg-surface-container-high/50 border border-outline" />
+                          <div className="h-8 rounded bg-surface-container-high/80 border border-outline" />
+                          <div className="h-5 rounded bg-surface-container-high/50 border border-outline col-span-2" />
+                          <div className="h-5 rounded bg-surface-container-high/80 border border-outline" />
+                        </div>
+                        <p className="font-code text-[10px] text-on-surface-variant mt-1.5">
+                          {screens.length} screen
+                        </p>
+                      </div>
+                    </div>
+                    <div className="w-[68%] rounded-lg border-2 border-primary bg-surface-container p-2.5 shadow-[0_0_16px_-6px_rgba(249,115,22,0.7)]">
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-primary text-on-primary font-code text-[9px] font-bold">
+                          3
+                        </span>
+                        <span className="font-title text-[11px] text-on-surface">Implementasi</span>
+                        <span className="ml-auto px-1.5 py-0.5 rounded-full bg-burnt-orange-tint text-on-primary-container font-label text-[9px]">
+                          {allTasks.length > 0 ? 'Aktif' : 'Belum'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {topModules.length > 0 ? (
+                          topModules.map((m) => (
+                            <span
+                              key={m}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-surface-container-high border border-outline font-code text-[10px] text-on-surface-variant"
+                            >
+                              <Cpu className="w-3 h-3 text-primary" aria-hidden="true" />
+                              {m}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="font-body text-[11px] text-on-surface-variant">
+                            Belum ada modul
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex justify-center mt-2.5">
+                        <span className="px-2 py-0.5 rounded-full bg-surface-container-highest border border-outline-variant font-code text-[10px] text-on-surface">
+                          {taskCounts.selesai}/{allTasks.length} task
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mt-3 font-body text-body-sm text-on-surface-variant">
+                    {prdRoots.length} fitur · {subFeatureCount} sub-fitur · {screens.length} screen
+                    prototipe — buka tab Roadmap untuk papan penuhnya.
+                  </p>
+                </button>
+
+                <div className="flex flex-col gap-3 min-w-0">
+                  {/* Kartu PRD */}
+                  <button
+                    type="button"
+                    onClick={() => setBoardTab('prd')}
+                    className="text-left rounded-xl border border-outline bg-surface-container-low p-4 cursor-pointer hover:border-primary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <div className="flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-primary" aria-hidden="true" />
+                      <span className="font-title text-title-sm text-on-surface">PRD</span>
+                      <span className="ml-auto px-2 py-0.5 rounded-full bg-surface-container-high border border-outline font-code text-[10px] text-on-surface-variant">
+                        {latestFeatureDate
+                          ? `Diperbarui ${formatShortDateId(latestFeatureDate)}`
+                          : 'Draf'}
+                      </span>
+                    </div>
+                    <p className="mt-2.5 font-headline text-[16px] text-on-surface">
+                      PRD — {projectName}
+                    </p>
+                    <p className="mt-1 font-body text-body-sm text-on-surface-variant line-clamp-2">
+                      {prdRoots[0]?.feature.description ||
+                        `${projectName} terdiri dari ${prdRoots.length} fitur utama dan ${subFeatureCount} sub-fitur.`}
+                    </p>
+                    <p className="mt-2.5 font-body text-body-sm text-on-surface-variant">
+                      {4 + (prdLinkedDocs.length > 0 ? 1 : 0)} bagian · Overview, Fitur, Prototipe,
+                      Task{prdLinkedDocs.length > 0 ? ', Dokumen' : ''} — klik untuk baca PRD.
+                    </p>
+                  </button>
+
+                  <div className="grid sm:grid-cols-2 gap-3 flex-1">
+                    {/* Kartu Roadmap */}
+                    <button
+                      type="button"
+                      onClick={() => setBoardTab('roadmap')}
+                      className="text-left rounded-xl border border-outline bg-surface-container-low p-4 cursor-pointer hover:border-primary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <div className="flex items-center gap-2">
+                        <MapIcon className="w-4 h-4 text-primary" aria-hidden="true" />
+                        <span className="font-title text-title-sm text-on-surface">Roadmap</span>
+                      </div>
+                      {prdRoots.length === 0 ? (
+                        <p className="mt-2 font-body text-body-sm text-on-surface-variant">
+                          Belum ada fitur.
+                        </p>
+                      ) : (
+                        <ul className="mt-2 flex flex-col gap-1">
+                          {prdRoots.slice(0, 4).map((r) => (
+                            <li
+                              key={r.feature.id}
+                              className="flex items-center gap-2 font-body text-body-sm text-on-surface truncate"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_META[r.feature.status].dotClass}`}
+                              />
+                              <span className="truncate">{r.feature.title}</span>
+                            </li>
+                          ))}
+                          {prdRoots.length > 4 && (
+                            <li className="font-body text-body-sm text-on-surface-variant">
+                              +{prdRoots.length - 4} fitur lainnya
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                      <p className="mt-2.5 font-body text-body-sm text-on-surface-variant">
+                        {prdRoots.length} fitur · {subFeatureCount} sub-fitur
+                      </p>
+                    </button>
+
+                    {/* Kartu Task */}
+                    <button
+                      type="button"
+                      onClick={() => setBoardTab('task')}
+                      className="text-left rounded-xl border border-outline bg-surface-container-low p-4 cursor-pointer hover:border-primary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <div className="flex items-center gap-2">
+                        <CheckSquare className="w-4 h-4 text-primary" aria-hidden="true" />
+                        <span className="font-title text-title-sm text-on-surface">Task</span>
+                        <span className="ml-auto font-code text-[11px] text-on-surface-variant">
+                          {taskCounts.selesai}/{allTasks.length} selesai
+                        </span>
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            ['belum', 'Belum mulai', taskCounts.belum],
+                            ['proses', 'Dikerjakan', taskCounts.proses],
+                            ['selesai', 'Selesai', taskCounts.selesai],
+                          ] as const
+                        ).map(([col, label, count]) => (
+                          <div key={col} className="min-w-0">
+                            <p className="font-label text-[10px] text-on-surface-variant truncate">
+                              {label} <span className="text-on-surface">{count}</span>
+                            </p>
+                            <div className="mt-1.5 rounded-md border border-dashed border-outline bg-surface-container/50 px-2 py-2 min-h-[52px]">
+                              <p className="font-body text-[11px] text-on-surface-variant line-clamp-2">
+                                {allTasks.find((t) => t.column === col)?.title ?? 'Kosong'}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="mt-2.5 font-body text-body-sm text-on-surface-variant">
+                        {allTasks.length} task · {taskCounts.selesai} selesai — klik untuk kanban
+                        Task.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── PRD: dokumen terbaca dari fitur, screen, checklist & wiki terhubung ── */}
+          {boardTab === 'prd' && (
+            <div className="p-4 sm:p-6">
+              <article className="mx-auto max-w-3xl flex flex-col gap-8">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-full bg-surface-container-high border border-outline font-label text-[11px] text-on-surface-variant">
+                    {latestFeatureDate
+                      ? `Diperbarui ${formatShortDateId(latestFeatureDate)}`
+                      : 'Draf — belum ada fitur'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyPrd}
+                    className="ml-auto inline-flex items-center gap-1.5 h-9 px-3 rounded-md bg-primary text-on-primary font-label text-label-md hover:bg-burnt-orange-glow cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    {copiedPrd ? (
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>{copiedPrd ? 'PRD tersalin' : 'Salin PRD MD'}</span>
+                  </button>
+                </div>
+
+                <div>
+                  <h2 className="font-headline text-headline-lg text-on-surface">
+                    PRD — Project Requirements Document
+                  </h2>
+                  <p className="mt-1 font-title text-title-md text-on-surface-variant">
+                    {projectName}
+                  </p>
+                </div>
+
+                <section aria-label="Overview PRD" className="flex flex-col gap-3">
+                  <h3 className="font-headline text-headline-md text-on-surface">1. Overview</h3>
+                  <p className="font-body text-body-md text-on-surface/85 leading-relaxed">
+                    {projectName} terdiri dari {prdRoots.length} fitur utama dan{' '}
+                    {subFeatureCount} sub-fitur, {screens.length} screen prototipe, dan{' '}
+                    {allTasks.length} task ({taskCounts.selesai} selesai). Dokumen ini disusun
+                    otomatis dari pohon fitur, planning screen, checklist, dan wiki yang sudah
+                    ada di proyek — ubah datanya di tab Fitur, PRD ini ikut berubah.
+                  </p>
+                  {prdRoots.map((r) =>
+                    r.feature.description.trim() ? (
+                      <p
+                        key={r.feature.id}
+                        className="font-body text-body-md text-on-surface/85 leading-relaxed"
+                      >
+                        <strong className="text-on-surface">{r.feature.title}.</strong>{' '}
+                        {r.feature.description.trim()}
+                      </p>
+                    ) : null,
+                  )}
+                </section>
+
+                <section aria-label="Requirements fitur" className="flex flex-col gap-2">
+                  <h3 className="font-headline text-headline-md text-on-surface">
+                    2. Requirements / Fitur
+                  </h3>
+                  {flattenFeatureOptions(scopedFeatures).length === 0 ? (
+                    <p className="font-body text-body-md text-on-surface-variant">
+                      Belum ada fitur yang cocok dengan filter. Tambahkan fitur lewat quick-add
+                      di bawah papan.
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col">
+                      {flattenFeatureOptions(scopedFeatures).map((opt) => {
+                        const feat = features.find((f) => f.id === opt.id);
+                        if (!feat) return null;
+                        return (
+                          <li key={opt.id}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedId(feat.id)}
+                              className="w-full flex items-center gap-2 px-2 py-2 rounded-md hover:bg-surface-container text-left cursor-pointer"
+                              style={{ paddingLeft: `${8 + opt.depth * 20}px` }}
+                            >
+                              <span className="flex-1 min-w-0">
+                                <span className="block truncate font-title text-title-sm text-on-surface">
+                                  {feat.title}
+                                </span>
+                                {feat.description && (
+                                  <span className="block truncate font-body text-body-sm text-on-surface-variant">
+                                    {feat.description}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="shrink-0 font-code text-[11px] text-on-surface-variant hidden sm:block">
+                                {feat.module}
+                              </span>
+                              <span
+                                className={`shrink-0 px-2 py-0.5 rounded-full font-label text-[10px] ${STATUS_META[feat.status].pillClass}`}
+                              >
+                                {STATUS_META[feat.status].label}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+
+                <section aria-label="Prototipe dan screen" className="flex flex-col gap-2">
+                  <h3 className="font-headline text-headline-md text-on-surface">
+                    3. Prototipe &amp; Screen
+                  </h3>
+                  {screens.length === 0 ? (
+                    <p className="font-body text-body-md text-on-surface-variant">
+                      Belum ada screen prototipe. Buat page/modal/drawer di panel Planning bawah
+                      papan.
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-1.5">
+                      {screens.map((s) => (
+                        <li key={s.id}>
+                          <button
+                            type="button"
+                            onClick={() => handleFocusScreen(s.id)}
+                            className="w-full flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-outline bg-surface-container-low hover:border-primary/60 text-left cursor-pointer"
+                          >
+                            <span className="px-1.5 py-0.5 rounded border border-primary/40 bg-primary/15 font-code text-[9px] text-primary">
+                              {SCREEN_TYPE_LABELS[s.type]}
+                            </span>
+                            <span className="flex-1 min-w-0 truncate font-title text-title-sm text-on-surface">
+                              {s.title}
+                            </span>
+                            <span className="font-code text-[11px] text-on-surface-variant truncate">
+                              {s.route || s.triggerLabel || s.module}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-full bg-surface-container-highest font-label text-[10px] text-on-surface-variant">
+                              {SCREEN_STATUS_LABELS[s.status]}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section aria-label="Task dan checklist" className="flex flex-col gap-3">
+                  <h3 className="font-headline text-headline-md text-on-surface">
+                    4. Task &amp; Checklist
+                  </h3>
+                  {scopedFeatures.filter((f) => (f.checklist ?? []).length > 0).length === 0 ? (
+                    <p className="font-body text-body-md text-on-surface-variant">
+                      Belum ada checklist task — {subFeatureCount} sub-fitur tercatat sebagai task
+                      di tab Task. Tambahkan checklist lewat Edit detail pada fitur.
+                    </p>
+                  ) : (
+                    scopedFeatures
+                      .filter((f) => (f.checklist ?? []).length > 0)
+                      .map((f) => (
+                        <div key={f.id}>
+                          <h4 className="font-title text-title-sm text-on-surface mb-1.5">
+                            {f.title}
+                          </h4>
+                          <ul className="flex flex-col gap-1">
+                            {(f.checklist ?? []).map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex items-center gap-2 font-body text-body-md text-on-surface/85"
+                              >
+                                {item.done ? (
+                                  <CheckSquare
+                                    className="w-4 h-4 text-success shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Square
+                                    className="w-4 h-4 text-on-surface-variant shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className={item.done ? 'line-through text-on-surface-variant/70' : ''}>
+                                  {item.text}
+                                </span>
+                                {item.dueDate && (
+                                  <span className="ml-auto font-code text-[11px] text-on-surface-variant shrink-0">
+                                    {formatShortDateId(item.dueDate)}
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))
+                  )}
+                </section>
+
+                {prdLinkedDocs.length > 0 && (
+                  <section aria-label="Dokumen terkait" className="flex flex-col gap-2">
+                    <h3 className="font-headline text-headline-md text-on-surface">
+                      5. Dokumen Terkait
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {prdLinkedDocs.map((d) => (
+                        <button
+                          key={d.slug}
+                          type="button"
+                          onClick={() =>
+                            onOpenWikiSlug ? onOpenWikiSlug(d.slug) : onOpenWikiForFeature(d.feature)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-surface-container border border-outline hover:border-primary font-body text-body-sm text-on-surface cursor-pointer"
+                        >
+                          <BookOpen className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                          <span className="truncate max-w-[260px]">{d.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </article>
+            </div>
+          )}
+
+          {/* ── Task: kanban checklist + sub-fitur per status ── */}
+          {boardTab === 'task' && (
+            <div className="p-4 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="task-root-filter" className="sr-only-live">
+                  Filter task per fitur utama
+                </label>
+                <select
+                  id="task-root-filter"
+                  value={taskRootFilter}
+                  onChange={(e) => setTaskRootFilter(e.target.value)}
+                  className={`${fieldClass} h-10`}
+                >
+                  <option value="semua">Semua fitur</option>
+                  {prdRoots.map((r) => (
+                    <option key={r.feature.id} value={r.feature.id}>
+                      {r.feature.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="ml-auto font-code text-[12px] text-on-surface-variant tabular-nums">
+                  {taskCounts.selesai}/{allTasks.length} selesai
+                </span>
+              </div>
+              <div
+                className="flex h-1.5 rounded-full overflow-hidden gap-0.5 bg-surface-container"
+                role="img"
+                aria-label={`${taskCounts.selesai} selesai dari ${allTasks.length} task`}
+              >
+                {taskCounts.selesai > 0 && (
+                  <div className="bg-success" style={{ flex: taskCounts.selesai }} />
+                )}
+                {taskCounts.proses > 0 && (
+                  <div className="bg-primary" style={{ flex: taskCounts.proses }} />
+                )}
+                {taskCounts.belum > 0 && (
+                  <div className="bg-outline-variant" style={{ flex: taskCounts.belum }} />
+                )}
+              </div>
+
+              <div className="grid md:grid-cols-3 gap-3 items-start">
+                {(
+                  [
+                    ['belum', 'Belum mulai', 'bg-outline-variant'],
+                    ['proses', 'Dikerjakan', 'bg-primary'],
+                    ['selesai', 'Selesai', 'bg-success'],
+                  ] as const
+                ).map(([col, label, dot]) => {
+                  const cards = allTasks.filter((t) => t.column === col);
+                  return (
+                    <div
+                      key={col}
+                      className="rounded-xl border border-outline bg-surface-container/60 p-3 flex flex-col gap-2 min-h-[180px]"
+                    >
+                      <div className="flex items-center gap-2 px-1">
+                        <span aria-hidden="true" className={`w-2 h-2 rounded-full ${dot}`} />
+                        <span className="font-title text-title-sm text-on-surface">{label}</span>
+                        <span className="ml-auto font-code text-[11px] text-on-surface-variant tabular-nums">
+                          {cards.length}
+                        </span>
+                      </div>
+                      {cards.length === 0 ? (
+                        <p className="font-body text-body-sm text-on-surface-variant/70 text-center py-8">
+                          Kosong
+                        </p>
+                      ) : (
+                        cards.map((t) => (
+                          <article
+                            key={t.key}
+                            onClick={() => setSelectedId(t.featureId)}
+                            className="rounded-lg border border-outline bg-surface-container p-3 cursor-pointer hover:border-outline-variant transition-colors"
+                          >
+                            <p
+                              className={`font-title text-title-sm text-on-surface leading-snug line-clamp-2 ${
+                                t.done ? 'line-through text-on-surface-variant/70' : ''
+                              }`}
+                            >
+                              {t.title}
+                            </p>
+                            <p className="mt-0.5 font-body text-body-sm text-on-surface-variant truncate">
+                              {t.subtitle}
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full font-label text-[10px] ${STATUS_META[t.column].pillClass}`}
+                              >
+                                {label}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline font-code text-[9px] text-on-surface-variant">
+                                {t.kind === 'checklist' ? 'checklist' : 'sub-fitur'}
+                              </span>
+                              {priorityBars(t.priority)}
+                              {t.dueDate && (
+                                <span
+                                  className={`font-code text-[10px] ${
+                                    t.dueDate < todayIso && t.column !== 'selesai'
+                                      ? 'text-error'
+                                      : 'text-on-surface-variant'
+                                  }`}
+                                >
+                                  {formatShortDateId(t.dueDate)}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (t.kind === 'checklist' && t.itemId) {
+                                    handleToggleTaskChecklist(t.featureId, t.itemId);
+                                  } else {
+                                    onUpdateFeatureStatus(
+                                      t.featureId,
+                                      nextFeatureStatus(t.status ?? 'belum'),
+                                    );
+                                  }
+                                }}
+                                title={
+                                  t.kind === 'checklist'
+                                    ? t.done
+                                      ? 'Tandai belum selesai'
+                                      : 'Tandai selesai'
+                                    : 'Klik untuk ubah status (Belum → Proses → Selesai)'
+                                }
+                                aria-label={`Ubah task ${t.title}`}
+                                className="ml-auto inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-surface-container-high cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                              >
+                                {t.column === 'selesai' ? (
+                                  <CheckSquare className="w-4 h-4 text-success" aria-hidden="true" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-on-surface-variant" aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+                          </article>
+                        ))
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Task = checklist semua fitur + sub-fitur. Kolom Dikerjakan berisi task terbuka
+                dari fitur berstatus Proses; centang kartu untuk menyelesaikan.
               </p>
             </div>
-          ) : (
-            <ul aria-label="Daftar fitur">
-              {rows.map(({ node, hasChildren, collapsed }) => (
-                <FeatureRow
-                  key={node.feature.id}
-                  node={node}
-                  hasChildren={hasChildren}
-                  collapsed={collapsed}
-                  isSelected={selectedFeature?.id === node.feature.id}
-                  todayIso={todayIso}
-                  onSelect={setSelectedId}
-                  onEdit={setEditingFeatureId}
-                  onToggleCollapse={handleRowToggle}
-                  onChangeStatus={handleRowStatus}
-                />
-              ))}
-            </ul>
           )}
 
           {/* Quick add */}
           <form
             onSubmit={handleQuickAdd}
             aria-label="Tambah fitur atau sub-fitur baru"
-            className="flex flex-col gap-2 px-4 py-2.5 bg-surface-container-low"
+            className="flex flex-col gap-2 px-4 py-2.5 bg-surface-container-low border-t border-outline"
           >
             <div className="flex items-center gap-2 min-h-9">
               <Plus className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
@@ -945,6 +2076,45 @@ export function FeaturesView({
             )}
           </form>
         </section>
+
+        {/* Planning (prototipe/screen) — satu halaman dengan pohon fitur, bukan tab terpisah */}
+        {onChangeScreens && (
+          <div ref={planningRef} className="shrink-0 flex flex-col gap-2 scroll-mt-4">
+            <div>
+              <h2 className="font-headline text-headline-md text-on-surface">
+                Planning — Prototipe &amp; Screen
+              </h2>
+              <p className="font-body text-body-sm text-on-surface-variant mt-0.5">
+                {screens.length} screen (page, modal, drawer, komponen) · klik kartu di tahap
+                Prototipe untuk fokus ke screen-nya di sini.
+              </p>
+            </div>
+            <div className="h-[680px] shrink-0 flex">
+              <Suspense
+                fallback={
+                  <div
+                    role="status"
+                    className="flex-1 rounded-lg border border-outline bg-surface-container flex items-center justify-center font-body text-body-sm text-on-surface-variant"
+                  >
+                    Memuat panel planning…
+                  </div>
+                }
+              >
+                <PlanningPanel
+                  projectName={projectName}
+                  projects={projects}
+                  features={features}
+                  wikis={wikis}
+                  screens={screens}
+                  onChangeScreens={onChangeScreens}
+                  onConvertScreenToFeature={onConvertScreenToFeature}
+                  onOpenWikiSlug={onOpenWikiSlug}
+                  focusedScreen={screenFocus}
+                />
+              </Suspense>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ───────── Detail panel ───────── */}
@@ -956,7 +2126,7 @@ export function FeaturesView({
           <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 py-10">
             <p className="font-title text-title-sm text-on-surface">Belum ada fitur dipilih</p>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Pilih fitur di daftar untuk melihat detail dan aksinya.
+              Pilih kartu fitur di papan Perencanaan untuk melihat detail dan aksinya.
             </p>
           </div>
         ) : (

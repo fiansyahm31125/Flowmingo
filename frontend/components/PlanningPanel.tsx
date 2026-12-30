@@ -147,6 +147,8 @@ interface PlanningPanelProps {
   onChangeScreens: (next: ScreenItem[]) => void;
   onConvertScreenToFeature?: (feature: FeatureItem, screenId: string) => void;
   onOpenWikiSlug?: (slug: string) => void;
+  /** External focus request (kartu Prototipe di papan Fitur); `nonce` re-triggers the same id. */
+  focusedScreen?: { id: string; nonce: number } | null;
 }
 
 export function PlanningPanel({
@@ -158,6 +160,7 @@ export function PlanningPanel({
   onChangeScreens,
   onConvertScreenToFeature,
   onOpenWikiSlug,
+  focusedScreen = null,
 }: PlanningPanelProps) {
   const [subView, setSubView] = useState<'tree' | 'board'>('tree');
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -166,6 +169,16 @@ export function PlanningPanel({
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [pinMode, setPinMode] = useState(false);
+  const lastFocusNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!focusedScreen || lastFocusNonceRef.current === focusedScreen.nonce) return;
+    lastFocusNonceRef.current = focusedScreen.nonce;
+    if (!screens.some((s) => s.id === focusedScreen.id)) return;
+    setSelectedId(focusedScreen.id);
+    setActiveAssetId(null);
+    setSelectedPinId(null);
+  }, [focusedScreen, screens]);
 
   const [query, setQuery] = useState('');
   const [moduleFilter, setModuleFilter] = useState('semua');

@@ -22,6 +22,23 @@ export interface GitHubReleasePayload {
 
 export const RELEASE_NOTES: ReleaseNoteEntry[] = [
   {
+    version: '0.1.44',
+    title: 'Fitur & Planning Jadi Satu Papan: Ringkasan, PRD, Roadmap, Task',
+    date: '2026-12-30',
+    summary:
+      'Pohon fitur dan Planning kini satu halaman berbentuk papan (bukan daftar satu-satu): tab Ringkasan dengan peta mini, PRD terbaca yang digenerate dari fitur/screen/checklist/wiki, Roadmap berisi kartu fitur → screen → task, dan kanban Task dari checklist + sub-fitur.',
+    items: [
+      {
+        category: 'new',
+        text: 'Tab Fitur kini berpapan ala referensi bikinpakeai — Ringkasan (peta mini Perencanaan/Prototipe/Implementasi + kartu PRD, Roadmap, Task), PRD (dokumen terbaca dari data proyek + tombol Salin PRD MD), Roadmap (kartu fitur root dengan sub-fitur di dalamnya, kartu screen prototipe, dan task fitur terpilih), dan Task (kanban Belum mulai/Dikerjakan/Selesai dari checklist semua fitur + sub-fitur, lengkap filter per fitur utama).',
+      },
+      {
+        category: 'improved',
+        text: 'Panel Planning (Tree/Flow Board, mockup before-after, pin anotasi) tetap di halaman yang sama di bawah papan; klik kartu screen di Roadmap langsung fokus ke screen tersebut di panel Planning.',
+      },
+    ],
+  },
+  {
     version: '0.1.43',
     title: 'Cegah Echo-Save Timpa Data MCP & Auto-Reconnect SSE',
     date: '2026-12-23',
